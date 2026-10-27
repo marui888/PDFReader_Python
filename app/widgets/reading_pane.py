@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QFrame, QGraphicsPixmapItem, QTabBar, QVBoxLayout
 from app.canvas.inline_freetext_editor import InlineFreeTextEditorManager
 from app.canvas.pdf_canvas import AnnotationScene, PdfCanvasView
 from app.controllers.annotation_controller import AnnotationController
+from app.controllers.body_text_controller import BodyTextController
 from app.controllers.canvas_controller import CanvasController
 from app.controllers.document_controller import DocumentController
 from app.controllers.navigation_controller import NavigationController
@@ -37,6 +38,7 @@ READER_FIELDS = {
     "scene", "view", "page_item", "document_tabs", "inline_freetext_editor",
     "annotation_controller", "canvas_controller", "document_controller",
     "view_history_controller", "navigation_controller",
+    "body_text_controller",
     "navigation_anchor_doc_id", "navigation_anchor_dirty",
     "navigation_anchor_manual_refresh_required", "navigation_anchor_manual_refresh_doc_id",
 }
@@ -85,6 +87,7 @@ class ReadingPane(QFrame):
         self.document_controller = DocumentController(self)
         self.view_history_controller = ViewHistoryController(self)
         self.navigation_controller = NavigationController(self)
+        self.body_text_controller = BodyTextController(self)
         self.continuous_scroll_timer = QTimer(self)
         self.continuous_scroll_timer.setSingleShot(True)
         self.continuous_scroll_timer.setInterval(40)

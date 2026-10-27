@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.services.pdf_audit import format_quick_audit_report, quick_audit_current_page_annotations
+from app.services.pdf_text_extract import highlight_selected_text
 from app.widgets.annotation_list import AnnotationListWidget
 from app.widgets.annotation_properties import AnnotationPropertiesWidget
 from app.widgets.annotation_search import AnnotationSearchWidget
@@ -88,6 +91,7 @@ def show_current_page_annotations(window) -> None:
         window.annotations_tabs.addTab(annotation_list_page, "Anno")
         window.annotations_tabs.addTab(window.properties_page, "Props")
         window.annotations_tabs.addTab(window.batch_freetext_widget, "FreeText")
+        window.annotations_tabs.setCurrentWidget(window.properties_page)
         window.annotations_tabs.setTabToolTip(0, "Annotation List")
         window.annotations_tabs.setTabToolTip(1, "Properties")
         window.annotations_tabs.setTabToolTip(2, "Batch FreeText")
@@ -106,6 +110,21 @@ def refresh_properties_panel(window) -> None:
         return
 
     model = window.annotation_model_map.get(window.selected_annotation_id) if window.selected_annotation_id else None
+    highlight_text = ""
+    highlight_text_message = ""
+    if model is not None and model.app_type == "highlight":
+        try:
+            if window.doc is None or window.doc.is_closed:
+                highlight_text_message = "PDF 未打开，无法读取高亮原文。"
+            else:
+                # In continuous/split views the selected annotation can be on a
+                # different page from the viewport-center/current page indicator.
+                page = window.doc[model.page_index]
+                highlight_text = highlight_selected_text(page, model)
+        except Exception as exc:
+            highlight_text_message = "无法提取该高亮区域的原文。"
+            window.log_debug(f"Props Highlight text extraction failed: page={model.page_index + 1} "
+                             f"xref={model.xref}: {exc}")
     window.properties_page.set_model(
         model,
         default_highlight_color=window.default_highlight_color,
@@ -113,6 +132,8 @@ def refresh_properties_panel(window) -> None:
         freetext_font_size_min=window.freetext_font_size_min,
         freetext_font_size_max=window.freetext_font_size_max,
         default_freetext_font_size=window.default_freetext_font_size,
+        highlight_text=highlight_text,
+        highlight_text_message=highlight_text_message,
     )
 
 
@@ -268,6 +289,11 @@ def show_navigation(window) -> None:
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
         )
         window.navigation_widget = NavigationWidget(window)
+        window.navigation_widget.files_widget.set_recent_sources(window.recent_directories, window.recent_files)
+        window.navigation_widget.files_widget.file_activated.connect(
+            lambda path: window.open_recent_pdf(Path(path))
+        )
+        window.navigation_widget.files_widget.file_context_requested.connect(window.pdf_file_controller.show_context_menu)
         window.navigation_widget.bookmark_activated.connect(window.go_to_bookmark)
         window.navigation_widget.anchor_activated.connect(window.go_to_anchor)
         window.navigation_widget.anchor_insert_requested.connect(window.insert_anchor_reference)

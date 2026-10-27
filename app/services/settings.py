@@ -26,6 +26,8 @@ class AppSettings:
     page_jump_step: int = 5
     ui_contrast: int = 35
     recent_files: list[dict] = field(default_factory=list)
+    recent_directories: list[str] = field(default_factory=list)
+    move_to_path_list: str = ""
     recent_search_rule_files: list[str] = field(default_factory=list)
     recent_index_sources: list[dict] = field(default_factory=list)
     recent_search_terms: list[str] = field(default_factory=list)
@@ -65,6 +67,11 @@ def load_settings(path: Path, max_recent_files: int = 10) -> AppSettings:
     if anchor_page_basis in {"physical", "book"}:
         settings.anchor_page_basis = anchor_page_basis
     settings.recent_files = normalize_recent_files(data.get("recent_files", []), max_recent_files)
+    settings.move_to_path_list = str(data.get("MoveToPathList", "") or "")
+    settings.recent_directories = normalize_recent_paths(
+        data.get("recent_directories", [str(Path(record["path"]).parent) for record in settings.recent_files]),
+        30,
+    )
     settings.recent_search_terms = normalize_search_terms(data.get("recent_search_terms", []))
     index_sources = data.get("recent_index_sources", [])
     if isinstance(index_sources, list):
@@ -120,6 +127,8 @@ def save_settings(path: Path, settings: AppSettings) -> None:
         "quick_audit_detailed": settings.quick_audit_detailed,
         "qpdf_bin_dir": settings.qpdf_bin_dir,
         "recent_files": settings.recent_files,
+        "recent_directories": normalize_recent_paths(settings.recent_directories, 30),
+        "MoveToPathList": settings.move_to_path_list,
         "recent_search_rule_files": settings.recent_search_rule_files,
         "recent_index_sources": settings.recent_index_sources,
         "recent_search_terms": normalize_search_terms(settings.recent_search_terms),

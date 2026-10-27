@@ -773,6 +773,14 @@ class AnnotationController:
         if window.is_inline_freetext_editor_hit(scene_pos):
             return False
 
+        if window.active_tool == "highlight":
+            if not self.add_highlight_for_word_at_scene_pos(scene_pos):
+                window.statusBar().showMessage("No word found at double-click position.")
+            return True
+        if window.active_tool is None and self.should_text_double_click_select_word(scene_pos):
+            if self.select_word_at_scene_pos(scene_pos):
+                return True
+
         hit = self.annotation_hit_at_scene_pos(scene_pos)
         if window.active_tool == "freetext" and hit is None:
             return self.begin_continuous_freetext_creation_at_scene_pos(scene_pos)
@@ -968,6 +976,10 @@ class AnnotationController:
                 xref = annot.xref
                 self.record_add_undo("Add Arrow", page_index, xref)
             elif tool == "highlight":
+                if abs(end_pdf[0] - start_pdf[0]) < 1 and abs(end_pdf[1] - start_pdf[1]) < 1:
+                    self.select_annotation(None)
+                    self.show_page_status()
+                    return True
                 rects = window.highlight_rects_from_text_flow(window.doc[page_index], start_pdf, end_pdf)
                 if not rects:
                     self.select_annotation(None)
@@ -1520,31 +1532,42 @@ class AnnotationController:
         return model is not None and model.app_type == "highlight"
 
     def select_word_at_scene_pos(self, scene_pos) -> bool:
+        window = self.window
         rects = self.word_rects_at_scene_pos(scene_pos)
         if not rects:
             return False
-        self.clear_text_selection()
+        page_index = self.text_page_index_at_scene_pos(scene_pos)
+        self.clear_tool_interaction()
+        self.select_annotation(None)
+        window.text_selection_page_index = page_index
         self.replace_text_selection_rects(rects)
-        self.window.statusBar().showMessage("Word selected")
+        window.statusBar().showMessage("Word selected")
         return True
 
     def add_highlight_for_word_at_scene_pos(self, scene_pos) -> bool:
         window = self.window
         if window.doc is None:
             return False
+        self.clear_tool_interaction()
+        page_index = self.text_page_index_at_scene_pos(scene_pos)
+        if page_index is None:
+            return False
         rects = self.word_rects_at_scene_pos(scene_pos)
         if not rects:
             return False
         try:
             annot = PdfAnnotationWriter(window.doc).add_highlight_annotation(
-                window.current_page(),
+                window.doc[page_index],
                 [fitz.Rect(rect) for rect in rects],
                 window.default_highlight_color,
                 window.default_highlight_opacity,
             )
             window.mark_dirty()
-            self.record_add_undo("Add Highlight", window.page_index, annot.xref)
-            self.refresh_overlay_and_select_annotation_by_xref(annot.xref, center_on=False)
+            self.record_add_undo("Add Highlight", page_index, annot.xref)
+            if getattr(window, "view_mode", "single") == "continuous":
+                self.refresh_continuous_page_after_geometry_edit(page_index, annot.xref)
+            else:
+                self.refresh_overlay_and_select_annotation_by_xref(annot.xref, center_on=False)
             self.set_active_tool("highlight")
             window.statusBar().showMessage(f"Added Highlight xref={annot.xref}. Use Save to persist.")
             return True
@@ -1552,14 +1575,25 @@ class AnnotationController:
             window.show_error("Add Highlight failed", exc)
             return True
 
+    def text_page_index_at_scene_pos(self, scene_pos) -> int | None:
+        if self.window.doc is None or scene_pos is None:
+            return None
+        if getattr(self.window, "view_mode", "single") == "continuous":
+            return self.continuous_page_index_at_scene_pos(scene_pos)
+        return self.window.page_index
+
     def word_rects_at_scene_pos(self, scene_pos) -> list[fitz.Rect]:
         window = self.window
-        if window.doc is None:
+        page_index = self.text_page_index_at_scene_pos(scene_pos)
+        if page_index is None:
             return []
 
-        px, py = window.pdf_point_from_scene_point(scene_pos)
+        if getattr(window, "view_mode", "single") == "continuous":
+            px, py = self.continuous_pdf_point_from_scene_point(page_index, scene_pos)
+        else:
+            px, py = window.pdf_point_from_scene_point(scene_pos)
         try:
-            lines = window.canvas_controller.current_page_text_lines(window.current_page())
+            lines = window.canvas_controller.current_page_text_lines(window.doc[page_index])
         except Exception:
             return []
 
@@ -2028,6 +2062,9 @@ class AnnotationController:
 
     def select_annotation(self, annotation_id: str | None, center_on: bool = False) -> None:
         window = self.window
+        body = getattr(window, "body_text_controller", None)
+        if annotation_id is not None and body is not None and body.enabled:
+            return
         locator = window.canvas_controller.annotation_locator
         if locator.target_id is not None and locator.target_id != annotation_id:
             locator.stop()
@@ -2480,6 +2517,11 @@ class AnnotationController:
 
         self.select_annotation(annotation_id)
         menu = QMenu(window)
+        context_document = window.doc
+        copy_content_action = None
+        if model.app_type in {"highlight", "freetext"}:
+            copy_content_action = menu.addAction("Copy Content")
+            menu.addSeparator()
         reference_actions = {}
         property_actions = {}
         if model.app_type == "freetext":
@@ -2506,6 +2548,9 @@ class AnnotationController:
         selected_action = menu.exec(screen_pos)
         if selected_action is None:
             return
+        if copy_content_action is not None and selected_action == copy_content_action:
+            self.copy_annotation_content_to_clipboard(model, context_document)
+            return
         if selected_action in reference_actions:
             window.go_to_anchor_reference_by_name(reference_actions[selected_action])
             return
@@ -2523,6 +2568,45 @@ class AnnotationController:
             return
         if selected_action == delete_action:
             self.delete_selected_annotation()
+
+    def copy_annotation_content_to_clipboard(self, model: AnnotationModel, context_document) -> bool:
+        """Copy this menu's annotation, not a text selection or viewport-center page."""
+        window = self.window
+        if model.app_type not in {"highlight", "freetext"}:
+            return False
+        if window.doc is None or window.doc is not context_document or window.doc.is_closed:
+            window.statusBar().showMessage("目标文档已改变，请重新打开注释右键菜单。")
+            return False
+        try:
+            page = window.doc[model.page_index]
+            annot = self.find_page_annotation_by_xref(page, model.xref)
+            if annot is None:
+                window.statusBar().showMessage("目标注释已不存在，剪贴板内容未改变。")
+                return False
+            if model.app_type == "highlight":
+                current_model = window.annotation_repo.annotation_to_model(model.page_index, annot)
+                if current_model.app_type != "highlight":
+                    window.statusBar().showMessage("目标注释类型已改变，剪贴板内容未改变。")
+                    return False
+                text = highlight_selected_text(page, current_model)
+                empty_message = "该高亮区域没有可提取的文字，剪贴板内容未改变。"
+            else:
+                if annot.type[0] != fitz.PDF_ANNOT_FREE_TEXT:
+                    window.statusBar().showMessage("目标注释类型已改变，剪贴板内容未改变。")
+                    return False
+                # Copy /Contents, not subject/title metadata. Preserve whitespace
+                # and line breaks exactly as stored in the current memory PDF.
+                text = (annot.info or {}).get("content") or ""
+                empty_message = "该 FreeText 没有文本内容，剪贴板内容未改变。"
+            if not text.strip():
+                window.statusBar().showMessage(empty_message)
+                return False
+            QApplication.clipboard().setText(text)
+            window.statusBar().showMessage("已复制高亮正文。" if model.app_type == "highlight" else "已复制 FreeText 文本。")
+            return True
+        except Exception as exc:
+            window.show_error("Copy Content failed", exc)
+            return False
 
     def add_context_freetext_font_size_menu(self, menu: QMenu, model: AnnotationModel, actions: dict) -> None:
         font_menu = menu.addMenu("Font Size")

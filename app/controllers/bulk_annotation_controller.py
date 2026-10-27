@@ -20,6 +20,8 @@ class BulkAnnotationController(QObject):
     @Slot()
     def show(self):
         window = self.window
+        if window.pdf_file_controller.busy:
+            return
         if self.dialog is not None:
             self.dialog.raise_()
             self.dialog.activateWindow()

@@ -190,6 +190,13 @@ class AnnotationScene(QGraphicsScene):
         self.owner = owner
 
     def mousePressEvent(self, event) -> None:
+        body = self.owner.body_text_controller
+        body.validate_context()
+        if body.enabled:
+            if event.button() == Qt.MouseButton.LeftButton:
+                body.select_at(event.scenePos())
+            event.accept()
+            return
         if getattr(self.owner, "view_mode", "single") == "continuous":
             if self.owner.on_continuous_scene_mouse_press(event.scenePos(), event.button()):
                 return
@@ -203,6 +210,9 @@ class AnnotationScene(QGraphicsScene):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self.owner.body_text_controller.enabled:
+            event.accept()
+            return
         if getattr(self.owner, "view_mode", "single") == "continuous":
             if event.buttons() & Qt.MouseButton.LeftButton and self.owner.on_continuous_scene_mouse_move(
                 event.scenePos()
@@ -221,6 +231,9 @@ class AnnotationScene(QGraphicsScene):
             self.owner.on_scene_mouse_hover(event.scenePos())
 
     def mouseReleaseEvent(self, event) -> None:
+        if self.owner.body_text_controller.enabled:
+            event.accept()
+            return
         if getattr(self.owner, "view_mode", "single") == "continuous":
             if event.button() == Qt.MouseButton.LeftButton and self.owner.on_continuous_scene_mouse_release(
                 event.scenePos()
@@ -235,6 +248,9 @@ class AnnotationScene(QGraphicsScene):
             self.owner.on_scene_mouse_release(event.scenePos())
 
     def mouseDoubleClickEvent(self, event) -> None:
+        if self.owner.body_text_controller.enabled:
+            event.accept()
+            return
         if getattr(self.owner, "view_mode", "single") == "continuous":
             if self.owner.is_inline_freetext_editor_hit(event.scenePos()):
                 super().mouseDoubleClickEvent(event)
@@ -261,6 +277,12 @@ class AnnotationScene(QGraphicsScene):
         super().mouseDoubleClickEvent(event)
 
     def contextMenuEvent(self, event) -> None:
+        body = self.owner.body_text_controller
+        body.validate_context()
+        if body.enabled:
+            body.context_menu(event.scenePos(), event.screenPos())
+            event.accept()
+            return
         if getattr(self.owner, "view_mode", "single") == "continuous":
             if self.owner.is_inline_freetext_editor_hit(event.scenePos()):
                 if self.owner.show_inline_freetext_context_menu(event.screenPos()):

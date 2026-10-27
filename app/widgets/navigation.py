@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from app.anchors import AnchorModel, AnchorReferenceModel
 from app.services.icons import dirty_dot_icon
+from app.widgets.navigation_files import NavigationFilesWidget
 from app.services.ui_contrast import table_contrast_stylesheet, tabbar_contrast_stylesheet
 
 
@@ -341,8 +342,11 @@ class NavigationWidget(QTabWidget):
         super().__init__(parent)
         self.bookmarks_widget = BookmarksWidget()
         self.anchors_widget = AnchorsWidget()
+        self.files_widget = NavigationFilesWidget()
         self.addTab(self.bookmarks_widget, "目录")
         self.addTab(self.anchors_widget, "锚点")
+        self.addTab(self.files_widget, "Files")
+        self.setCurrentWidget(self.files_widget)
         self.anchor_tab_base_text = self.tabText(1)
         self.anchor_tab_dirty = False
         self.bookmarks_widget.bookmark_activated.connect(self.bookmark_activated.emit)
@@ -357,6 +361,7 @@ class NavigationWidget(QTabWidget):
         self.setStyleSheet(stylesheet)
         self.tabBar().setStyleSheet(stylesheet)
         self.anchors_widget.apply_ui_contrast(contrast)
+        self.files_widget.apply_ui_contrast(contrast)
 
     def set_bookmarks(self, toc: list[list]) -> None:
         self.bookmarks_widget.set_toc(toc)

@@ -348,6 +348,8 @@ class IndexManagementController(QObject):
 
     @Slot()
     def update(self):
+        if self.window.pdf_file_controller.busy:
+            return
         if self.window.bulk_annotation_controller.dialog is not None:
             return
         if self.applying or self.preparing or self.thread is not None or self.plan is None or not self.plan.changes:

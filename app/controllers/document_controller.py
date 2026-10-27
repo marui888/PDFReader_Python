@@ -73,6 +73,8 @@ class DocumentController:
 
     def open_pdf_path(self, path: Path, page_index: int = 0) -> bool:
         window = self.window
+        if window.pdf_file_controller.busy:
+            return False
         if window.bulk_annotation_controller.busy:
             return False
         if window.index_management_controller.applying:
@@ -86,7 +88,10 @@ class DocumentController:
             pane, existing_index = existing
             window.log_debug(f"Open switched to existing tab: {path}")
             workspace.activate(pane)
+            already_active = pane.active_session_index == existing_index
             pane.document_controller.set_active_session(existing_index, preserve_selection=True)
+            if already_active:
+                pane.document_controller.update_recent_file(path, pane.page_index)
             return True
 
         try:
@@ -118,6 +123,8 @@ class DocumentController:
 
     def close_pdf(self) -> None:
         window = self.window
+        if window.pdf_file_controller.busy:
+            return
         closed_path = window.pdf_path
         if window.active_session_index is not None:
             if self.close_document_tab(window.active_session_index):
@@ -258,6 +265,7 @@ class DocumentController:
             )
             return
 
+        window.body_text_controller.exit()
         window.reading_workspace.sync.set_enabled(False)
 
         cancel_started_at = perf_counter()
@@ -345,6 +353,8 @@ class DocumentController:
         menu = QMenu(window)
         move_to_other_action = menu.addAction("Move to Other Pane")
         open_in_other_action = menu.addAction("Open in Other Pane")
+        load_directory_action = menu.addAction("加载同目录文件")
+        target_directory = window.sessions[index].path.parent
         menu.addSeparator()
         save_incremental_action = menu.addAction("Save Incremental")
         backup_action = menu.addAction("Backup Current PDF")
@@ -362,6 +372,12 @@ class DocumentController:
             window.reading_workspace.move_to_other(window, index)
         elif selected_action == open_in_other_action:
             window.reading_workspace.open_in_other(window, index)
+        elif selected_action == load_directory_action:
+            host = getattr(window, "host_window", window)
+            host.show_navigation()
+            navigation = host.navigation_widget
+            navigation.setCurrentWidget(navigation.files_widget)
+            navigation.files_widget.load_directory(target_directory)
         elif selected_action == save_incremental_action:
             self.set_active_session(index, preserve_selection=True)
             window.save_incremental()
@@ -538,9 +554,9 @@ class DocumentController:
 
     def recent_file_index(self, path: Path) -> int | None:
         window = self.window
-        key = str(path).lower()
+        key = window.reading_workspace.path_key(path)
         for index, record in enumerate(window.recent_files):
-            if str(record.get("path", "")).lower() == key:
+            if window.reading_workspace.path_key(record.get("path", "")) == key:
                 return index
         return None
 
@@ -556,6 +572,7 @@ class DocumentController:
 
     def update_recent_file(self, path: Path, page_index: int | None = None) -> None:
         window = self.window
+        path = path.resolve()
         index = self.recent_file_index(path)
         record = window.recent_files.pop(index) if index is not None else {"path": str(path)}
         record["path"] = str(path)
@@ -563,6 +580,13 @@ class DocumentController:
         record["last_opened_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         window.recent_files.insert(0, record)
         window.recent_files = window.recent_files[: window.max_recent_files]
+        directory = str(path.parent)
+        directory_key = window.reading_workspace.path_key(path.parent)
+        window.recent_directories = [directory] + [
+            item for item in window.recent_directories
+            if window.reading_workspace.path_key(item) != directory_key
+        ]
+        window.recent_directories = window.recent_directories[:30]
         window.save_app_settings()
         self.refresh_recent_files_menu()
 
@@ -580,6 +604,8 @@ class DocumentController:
 
     def refresh_recent_files_menu(self) -> None:
         window = self.window
+        if window.navigation_widget is not None:
+            window.navigation_widget.files_widget.set_recent_sources(window.recent_directories, window.recent_files)
         if window.open_recent_menu is None:
             return
 

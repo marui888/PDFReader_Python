@@ -39,6 +39,7 @@ class CanvasController:
             return
         self.annotation_locator.stop()
         window = self.window
+        window.body_text_controller.validate_context()
         workspace = window.reading_workspace
         anchor = self.capture_view_mode_anchor() if keep_view_position else None
         selected = window.selected_annotation_id if preserve_selection else None
@@ -53,6 +54,7 @@ class CanvasController:
                     window.select_annotation(selected)
             finally:
                 window.updating_scene_selection = was_updating
+        window.body_text_controller.after_render()
 
     def _render_page(self, preserve_selection: bool = False, keep_view_position: bool = False) -> None:
         window = self.window
@@ -622,6 +624,7 @@ class CanvasController:
         new_page_index = self.current_page_index_from_continuous_view()
         if new_page_index is not None and new_page_index != window.page_index:
             window.page_index = new_page_index
+            window.body_text_controller.validate_context()
             window.current_annotations = self.continuous_load_page_annotations(window.page_index)
             window.update_window_title()
             window.show_page_status()
@@ -764,6 +767,7 @@ class CanvasController:
 
     def refresh_continuous_current_page_ui(self) -> None:
         window = self.window
+        window.body_text_controller.validate_context()
         window.update_window_title()
         window.show_page_status()
         window.sync_page_spin()
@@ -1037,9 +1041,9 @@ class CanvasController:
 
     def current_page_text_lines(self, page: fitz.Page) -> list[list[dict]]:
         window = self.window
-        if window.text_lines_cache_page_index != window.page_index or window.text_lines_cache is None:
+        if window.text_lines_cache_page_index != page.number or window.text_lines_cache is None:
             window.text_lines_cache = self.extract_text_lines(page)
-            window.text_lines_cache_page_index = window.page_index
+            window.text_lines_cache_page_index = page.number
         return window.text_lines_cache
 
     def highlight_rect_from_selected_chars(self, selected_chars: list[dict], selected_boxes: list[fitz.Rect]) -> fitz.Rect:

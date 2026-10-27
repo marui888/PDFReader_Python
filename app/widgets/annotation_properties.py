@@ -53,6 +53,8 @@ class AnnotationPropertiesWidget(QWidget):
         freetext_font_size_min: int,
         freetext_font_size_max: int,
         default_freetext_font_size: int,
+        highlight_text: str = "",
+        highlight_text_message: str = "",
     ) -> None:
         self.updating = True
         try:
@@ -70,7 +72,10 @@ class AnnotationPropertiesWidget(QWidget):
             form = self.create_form_layout()
             self.layout.addLayout(form)
             if model.app_type == "highlight":
-                self.populate_highlight_properties(form, model, default_highlight_color, default_highlight_opacity)
+                self.populate_highlight_properties(
+                    form, model, default_highlight_color, default_highlight_opacity,
+                    highlight_text, highlight_text_message,
+                )
             elif model.app_type == "freetext":
                 self.populate_freetext_properties(
                     form,
@@ -129,6 +134,8 @@ class AnnotationPropertiesWidget(QWidget):
         model: AnnotationModel,
         default_highlight_color: tuple[float, float, float],
         default_highlight_opacity: float,
+        highlight_text: str = "",
+        highlight_text_message: str = "",
     ) -> None:
         color_combo = self.create_highlight_color_combo(model.color, "Yellow")
         opacity_spin = QSpinBox()
@@ -146,6 +153,19 @@ class AnnotationPropertiesWidget(QWidget):
         form.addRow("Color", color_combo)
         form.addRow("Opacity", opacity_spin)
         form.addRow("", default_check)
+
+        original_text = QPlainTextEdit()
+        original_text.setReadOnly(True)
+        self.constrain_field_width(original_text)
+        original_text.setMinimumHeight(110)
+        original_text.setMaximumHeight(260)
+        original_text.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        original_text.setPlainText(highlight_text)
+        original_text.setPlaceholderText(
+            highlight_text_message or "该高亮区域没有可提取的文字（扫描图片可能需要 OCR）。"
+        )
+        form.addRow(self.create_heading_label("高亮原文（只读）"))
+        form.addRow(original_text)
 
         def apply() -> None:
             if self.updating:

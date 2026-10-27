@@ -136,6 +136,17 @@ def refresh_action_tooltips(window, shortcuts: Mapping[str, str]) -> None:
     set_action_tooltip(window.zoom_in_action, "Zoom +", shortcuts.get("zoom_in", ""))
     set_action_tooltip(window.zoom_out_action, "Zoom -", shortcuts.get("zoom_out", ""))
     set_action_tooltip(window.continuous_view_action, "Continuous", shortcuts.get("toggle_continuous_view", ""))
+    set_action_tooltip(window.close_action, "Close", shortcuts.get("close_pdf", ""))
+    set_action_tooltip(window.save_incremental_action, "Save Incremental", shortcuts.get("save_incremental", ""))
+    for action in (window.undo_action_qt, window.delete_annotation_action):
+        set_action_tooltip(action, action.text(), action.shortcut().toString(QKeySequence.SequenceFormat.NativeText))
+    for index, ((name, _color), (button, _button_color)) in enumerate(
+        zip(QUICK_HIGHLIGHT_COLORS.items(), window.quick_highlight_color_buttons), start=1
+    ):
+        shortcut_text = shortcuts.get(f"highlight_color_{index}", "")
+        tooltip = f"{name} ({shortcut_text})" if shortcut_text else name
+        button.setToolTip(tooltip)
+        button.setStatusTip(tooltip)
 
 
 def set_action_tooltip(action, label: str, shortcut_text: str) -> None:

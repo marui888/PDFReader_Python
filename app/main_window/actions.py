@@ -244,6 +244,13 @@ def create_actions(window) -> None:
                    window.add_arrow_action):
         window.annotation_tool_group.addAction(action)
 
+    window.body_text_edit_action = QAction("Enter Editing", window)
+    window.body_text_edit_action.setCheckable(True)
+    window.body_text_edit_action.setToolTip("Enter Editing — 蓝框正文、绿框图片；图片右键支持删除全文共用对象。")
+    window.body_text_edit_action.triggered.connect(
+        lambda checked=False: window.reading_workspace.active.body_text_controller.toggle()
+    )
+
     window.quick_highlight_opacity_spin = QSpinBox()
     window.quick_highlight_opacity_spin.setRange(0, 100)
     window.quick_highlight_opacity_spin.setValue(round(window.default_highlight_opacity * 100))
@@ -447,6 +454,8 @@ def create_toolbar(window) -> None:
     toolbar.addAction(window.add_rectangle_action)
     toolbar.addAction(window.add_highlight_action)
     toolbar.addAction(window.add_arrow_action)
+    toolbar.addSeparator()
+    toolbar.addAction(window.body_text_edit_action)
 
     toolbar.addSeparator()
     toolbar.addWidget(QLabel("HL"))
@@ -477,6 +486,16 @@ def update_actions(window) -> None:
     window.reading_workspace.update_actions()
     sync_zoom_scale(window)
     has_doc = window.doc is not None
+    body = window.reading_workspace.active.body_text_controller
+    body.validate_context()
+    body_editing = body.enabled
+    window.body_text_edit_action.setText("Exit Editing" if body_editing else "Enter Editing")
+    window.body_text_edit_action.setChecked(body_editing)
+    window.body_text_edit_action.setEnabled(body_editing or not body.blocked())
+    window.body_text_edit_action.setToolTip(
+        "Exit Editing — 退出编辑，保留未保存的修改。" if body_editing else
+        "Enter Editing — 蓝框正文、绿框图片；图片右键支持删除全文共用对象。"
+    )
     is_reindexing = window.reindex_thread is not None
     is_index_updating = window.index_management_controller.applying
     window.bulk_edit_annotation_action.setEnabled(
@@ -537,8 +556,23 @@ def update_actions(window) -> None:
         window.ui_contrast_spin.setEnabled(True)
     if getattr(window, "batch_freetext_widget", None) is not None:
         window.batch_freetext_widget.set_read_only(
-            not has_doc or is_reindexing or is_index_updating or window.bulk_annotation_controller.busy
+            not has_doc or body_editing or is_reindexing or is_index_updating or window.bulk_annotation_controller.busy
         )
+
+    if window.annotations_table is not None:
+        window.annotations_table.setEnabled(not body_editing)
+    if window.properties_page is not None:
+        window.properties_page.setEnabled(not body_editing)
+    if body_editing:
+        for action in (window.text_mode_action, window.add_typewriter_action, window.add_rectangle_action,
+                       window.add_highlight_action, window.add_arrow_action, window.delete_annotation_action,
+                       window.edit_annotation_action, window.undo_action_qt, window.bulk_edit_annotation_action):
+            action.setEnabled(False)
+        for shortcut in window.shortcut_objects:
+            shortcut.setEnabled(False)
+        for button, _color in window.quick_highlight_color_buttons:
+            button.setEnabled(False)
+        window.quick_highlight_opacity_spin.setEnabled(False)
 
     window.continuous_view_action.setChecked(is_continuous)
     if not has_doc or window.doc is None:

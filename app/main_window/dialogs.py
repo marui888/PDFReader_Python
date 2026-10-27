@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLineEdit,
@@ -208,6 +209,20 @@ def open_settings(window) -> None:
     qpdf_bin_dir_edit = QLineEdit()
     qpdf_bin_dir_edit.setText(window.qpdf_bin_dir)
     form.addRow("QPDF bin directory", qpdf_bin_dir_edit)
+    move_path_row = QHBoxLayout()
+    move_path_edit = QLineEdit(window.move_to_path_list)
+    move_path_edit.setPlaceholderText("TXT 文件完整路径；每行一个目的地目录")
+    move_path_browse = QPushButton("Browse…")
+
+    def choose_move_path_list():
+        path, _ = QFileDialog.getOpenFileName(dialog, "MoveToPathList", move_path_edit.text(), "Text files (*.txt);;All files (*)")
+        if path:
+            move_path_edit.setText(path)
+
+    move_path_browse.clicked.connect(choose_move_path_list)
+    move_path_row.addWidget(move_path_edit, 1)
+    move_path_row.addWidget(move_path_browse)
+    form.addRow("MoveToPathList", move_path_row)
     normal_layout.addLayout(form)
     normal_layout.addStretch(1)
     tabs.addTab(normal_page, "Normal")
@@ -321,6 +336,7 @@ def open_settings(window) -> None:
         if window.anchor_page_basis != old_anchor_page_basis:
             window.mark_navigation_anchors_dirty()
         window.qpdf_bin_dir = qpdf_bin_dir_edit.text().strip()
+        window.move_to_path_list = move_path_edit.text().strip()
         window.shortcuts = shortcuts
         window.apply_shortcuts()
         for key, edit in shortcut_edits.items():

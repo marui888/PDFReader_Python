@@ -65,6 +65,7 @@ class ReadingWorkspace(QSplitter):
         previous = self.active
         with self.sync.hold(), self.preserve_tool_mode():
             if previous is not None:
+                previous.body_text_controller.exit()
                 previous.canvas_controller.annotation_locator.stop()
                 if previous.inline_freetext_editor.is_active():
                     previous.inline_freetext_editor.accept_current()
@@ -260,6 +261,7 @@ class ReadingWorkspace(QSplitter):
             target.document_controller.set_active_session(len(target.sessions) - 1, True)
 
     def clear_pane(self, pane):
+        pane.body_text_controller.exit()
         pane.canvas_controller.annotation_locator.stop()
         pane.stop_continuous_scroll_timer()
         pane.active_session_index = None
@@ -314,6 +316,7 @@ class ReadingWorkspace(QSplitter):
         snapshots = []
         with self.sync.hold():
             for pane, session in self.references(document):
+                pane.body_text_controller.exit()
                 if pane.session is session:
                     if pane.inline_freetext_editor.is_active():
                         pane.inline_freetext_editor.accept_current()

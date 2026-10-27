@@ -15,6 +15,7 @@ from app.controllers.navigation_controller import NavigationController
 from app.controllers.search_controller import SearchController
 from app.controllers.index_management_controller import IndexManagementController
 from app.controllers.bulk_annotation_controller import BulkAnnotationController
+from app.controllers.pdf_file_controller import PdfFileController
 from app.controllers.view_history_controller import ViewHistoryController
 from app.models.app_state import AppState
 from app.models.document_session import DocumentSession
@@ -122,6 +123,8 @@ class MainWindow(QMainWindow):
         self.ui_contrast = 35
         self.keyword_groups = load_keyword_groups(self.keyword_metadata_dir())
         self.recent_files: list[dict] = []
+        self.recent_directories: list[str] = []
+        self.move_to_path_list = ""
         self.recent_search_rule_files: list[str] = []
         self.shortcuts: dict[str, str] = {}
         self.shortcut_objects: list[object] = []
@@ -168,6 +171,7 @@ class MainWindow(QMainWindow):
         self.search_controller = SearchController(self)
         self.index_management_controller = IndexManagementController(self)
         self.bulk_annotation_controller = BulkAnnotationController(self)
+        self.pdf_file_controller = PdfFileController(self)
         self.reindex_thread: QThread | None = None
         self.reindex_worker: ReindexWorker | None = None
         self.reindex_pdf_path: Path | None = None
@@ -722,6 +726,8 @@ class MainWindow(QMainWindow):
         self.page_jump_step = settings.page_jump_step
         self.ui_contrast = settings.ui_contrast
         self.recent_files = settings.recent_files
+        self.recent_directories = settings.recent_directories
+        self.move_to_path_list = settings.move_to_path_list
         self.recent_search_rule_files = settings.recent_search_rule_files
         self.recent_index_sources = settings.recent_index_sources
         self.recent_search_terms = settings.recent_search_terms
@@ -746,6 +752,8 @@ class MainWindow(QMainWindow):
             page_jump_step=self.page_jump_step,
             ui_contrast=self.ui_contrast,
             recent_files=self.recent_files,
+            recent_directories=self.recent_directories,
+            move_to_path_list=self.move_to_path_list,
             recent_search_rule_files=self.recent_search_rule_files,
             recent_index_sources=self.recent_index_sources,
             recent_search_terms=self.recent_search_terms,
@@ -2818,7 +2826,8 @@ class MainWindow(QMainWindow):
             self.inline_freetext_editor.accept_current()
             event.accept()
             return
-        if event.key() == Qt.Key.Key_Escape and self.active_tool is not None:
+        if (event.key() == Qt.Key.Key_Escape and self.active_tool is not None
+                and not self.body_text_controller.enabled):
             self.cancel_add_tool()
             self.show_page_status()
             event.accept()
@@ -2829,6 +2838,9 @@ class MainWindow(QMainWindow):
         return self.annotation_controller.copy_selected_pdf_text_to_clipboard()
 
     def closeEvent(self, event) -> None:
+        if self.pdf_file_controller.busy:
+            event.ignore()
+            return
         if self.bulk_annotation_controller.busy:
             event.ignore()
             return
