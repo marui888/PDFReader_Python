@@ -4,10 +4,11 @@ from math import atan2, cos, pi, sin
 
 import pymupdf as fitz
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPolygonItem, QGraphicsScene
 
 from app.models.annotation_model import AnnotationModel
+from app.services.freetext_layout import freetext_display_font
 
 
 class HighlightGraphicsItem(QGraphicsPolygonItem):
@@ -89,9 +90,7 @@ class AnnotationItemRenderer:
         text_item = self.scene.addText(model.text)
         text_item.setDefaultTextColor(self.pdf_color(model.color, QColor(255, 0, 0)))
         font_size = model.font_size or self.default_freetext_font_size
-        font = QFont("Arial")
-        font.setPixelSize(max(1, int(round(font_size * self.zoom))))
-        text_item.setFont(font)
+        text_item.setFont(freetext_display_font(font_size, self.zoom))
         text_item.document().setDocumentMargin(0)
         text_item.setTextWidth(self.freetext_render_width(model, rect, font_size))
         text_item.setPos(rect.topLeft())
@@ -170,6 +169,7 @@ class AnnotationItemRenderer:
             return
         width = max(12.0, 10.0 * self.zoom)
         item = self.scene.addLine(QLineF(start, end), QPen(QColor(0, 0, 0), width))
+        item.setData(2, "arrow-hit-area")
         self.register_hit_item(item, model)
 
     def scene_rect(self, rect: fitz.Rect) -> QRectF:

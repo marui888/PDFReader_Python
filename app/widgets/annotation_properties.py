@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QPlainTextEdit,
     QSizePolicy,
@@ -29,6 +30,7 @@ class AnnotationPropertiesWidget(QWidget):
         on_reference_go: Callable[[str], None] | None = None,
         on_serial_add: Callable[[], None] | None = None,
         on_serial_remove: Callable[[], None] | None = None,
+        on_text_apply: Callable[[str], bool] | None = None,
     ) -> None:
         super().__init__()
         self.on_highlight_change = on_highlight_change
@@ -38,6 +40,12 @@ class AnnotationPropertiesWidget(QWidget):
         self.on_reference_go = on_reference_go
         self.on_serial_add = on_serial_add
         self.on_serial_remove = on_serial_remove
+        self.on_text_apply = on_text_apply
+        self.model_key = None
+        self.text_editor = None
+        self.apply_text_button = None
+        self.saved_text = ""
+        self.resolving_text = False
         self.updating = False
         self.setMinimumWidth(40)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -55,7 +63,12 @@ class AnnotationPropertiesWidget(QWidget):
         default_freetext_font_size: int,
         highlight_text: str = "",
         highlight_text_message: str = "",
+        model_key=None,
     ) -> None:
+        draft = self.text_editor.toPlainText() if self.model_key == model_key and self.has_pending_text() else None
+        self.model_key = model_key
+        self.text_editor = None
+        self.apply_text_button = None
         self.updating = True
         try:
             self.clear()
@@ -84,11 +97,59 @@ class AnnotationPropertiesWidget(QWidget):
                     freetext_font_size_max,
                     default_freetext_font_size,
                 )
+                if draft is not None:
+                    self.text_editor.setPlainText(draft)
+                self.update_text_dirty_state()
             elif model.app_type in {"square", "arrow"}:
                 self.populate_stroked_properties(form, model)
             self.layout.addStretch()
         finally:
             self.updating = False
+
+    def has_pending_text(self) -> bool:
+        return self.text_editor is not None and self.text_editor.toPlainText() != self.saved_text
+
+    def update_text_dirty_state(self) -> None:
+        if self.apply_text_button is not None:
+            self.apply_text_button.setEnabled(self.has_pending_text())
+
+    def apply_pending_text(self) -> bool:
+        if not self.has_pending_text():
+            return True
+        text = self.text_editor.toPlainText()
+        if not text.strip():
+            QMessageBox.warning(self, "Apply Text", "FreeText 文本不能为空。")
+            return False
+        if self.on_text_apply is None or not self.on_text_apply(text):
+            return False
+        self.saved_text = text
+        self.update_text_dirty_state()
+        return True
+
+    def confirm_pending_text(self) -> bool:
+        if not self.has_pending_text():
+            return True
+        if self.resolving_text:
+            return False
+        self.resolving_text = True
+        try:
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Unapplied FreeText")
+            dialog.setText("Text 有尚未应用的修改，是否应用后继续？")
+            apply_button = dialog.addButton("应用", QMessageBox.ButtonRole.AcceptRole)
+            discard_button = dialog.addButton("放弃", QMessageBox.ButtonRole.DestructiveRole)
+            cancel_button = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            dialog.setDefaultButton(cancel_button)
+            dialog.exec()
+            if dialog.clickedButton() is apply_button:
+                return self.apply_pending_text()
+            if dialog.clickedButton() is discard_button:
+                self.text_editor.setPlainText(self.saved_text)
+                self.update_text_dirty_state()
+                return True
+            return False
+        finally:
+            self.resolving_text = False
 
     def show_empty(self) -> None:
         self.layout.addWidget(self.create_heading_label("Select an annotation to edit its properties."))
@@ -220,6 +281,11 @@ class AnnotationPropertiesWidget(QWidget):
         text_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         text_edit.setPlainText(model.text)
         text_edit.setMinimumHeight(120)
+        self.text_editor = text_edit
+        self.saved_text = text_edit.toPlainText()
+        self.apply_text_button = QPushButton("Apply Text")
+        self.apply_text_button.setEnabled(False)
+        self.apply_text_button.clicked.connect(self.apply_pending_text)
 
         font_size_spin = QSpinBox()
         self.constrain_field_width(font_size_spin)
@@ -230,6 +296,7 @@ class AnnotationPropertiesWidget(QWidget):
         color_combo = self.create_color_combo(model.color, "Red")
         self.apply_text_edit_color(text_edit, ANNOTATION_COLORS[color_combo.currentText()])
         form.addRow("Text", text_edit)
+        form.addRow("", self.apply_text_button)
         form.addRow("Font size", font_size_spin)
         form.addRow("Color", color_combo)
         self.add_freetext_serial_controls(form, model.text)
@@ -238,14 +305,11 @@ class AnnotationPropertiesWidget(QWidget):
         def apply() -> None:
             if self.updating:
                 return
-            text = text_edit.toPlainText()
-            if not text.strip():
-                return
             color = ANNOTATION_COLORS[color_combo.currentText()]
             self.apply_text_edit_color(text_edit, color)
-            self.on_freetext_change(text, font_size_spin.value(), color)
+            self.on_freetext_change(self.saved_text, font_size_spin.value(), color)
 
-        text_edit.textChanged.connect(apply)
+        text_edit.textChanged.connect(self.update_text_dirty_state)
         font_size_spin.valueChanged.connect(lambda _value: apply())
         color_combo.currentTextChanged.connect(lambda _text: apply())
 

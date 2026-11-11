@@ -6,6 +6,7 @@
 5. 你在思考解决方案时，发现我的需求是模糊或有多重选择，做出提示。发现有矛盾，错误，或有
 更好的方法，要及时反馈给我。
 
+
 =========================================================
 ====================****************=====================
 
@@ -20,14 +21,494 @@ SQLite: 注释索引、位置标记、属性标记查询
 暂停拆结构，做 PDF 注释健壮性检查/审计日志，因为前面遇到过 damaged PDF 和 annotation 遍历异常。
 
 ====================****************=====================
+
+(Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& c:\PDFReader_Python\.venv\Scripts\Activate.ps1)
+
+=======================================================
+//mr:: 2026_11_11 22_26_29
+
+把 Annotations窗口中的 Text Search 这个 TAB页，移动到 Text Search and Analysis窗口中
+，作为一个完整的TAB页，功能不变，title改成“Text“。
+
+//mr:: 2026_11_11 22_16_50
+
+把现在的 6个规则，改成 “All Annotations" TAB页 中的 Type或Color下拉列表的交互方式。
+：有All， None功能； 有6个下拉的checkbox可以单独选择。改变选择项后，要用户手动触发“Search”功能。
+
+这样可以尽量把纵向空间留给 查询列表。
+
+
+//mr:: 2026_11_11 22_08_44
+
+It finally sank in. Jobs realized there was no appeal, no way to warp the reality.
+
+这个句子  Jobs realized 被误判，这是明显的主谓关系。
+这种情况如何才能排除呢？句子成分结构应该先分析？
+
+
+//mr:: 2026_11_11 22_01_16
+
+
+enough to rent a cutting-edge Teletype ASR-33 and pay for enough computer time to get started
+
+
+On the wall next to the terminal, a teacher had tacked up a half sheet of paper with the most rudimentary directions to get started
+
+He blew up the notion of science as a collection of proven facts to be rotely memorized
+
+Whoever had the highest value portfolio at the end won.
+
+There was still a ton of work to be done.
+
+上面都是 误判的句子，貌似把 名词后面跟不定式，被看作是“拖后单身狗”了。
+
+
+//mr:: 2026_11_11 21_32_47
+
+现在被误判的情况比较多：
+例1：
+on more than forty interviews with Jobs conducted over two years
+
+conducted修饰的是 interviews 而不是 Jobs，而且 还有一个状语成分 over two years.
+
+先武断一些，修改规则：
+
+在 Ved 或 Ved 短语（例如 books referred to) 的后面还有其它成分（当然是同有一个意群的其它成分）
+都不算是拖后单身狗。
+但：
+the road not taken
+the movies already made.
+books not referred to
+这3中情况，是OK的。
+
+
+
+
+//mr:: 2026_11_11 20_58_54
+syntax页的 结果列表，每一个item，添加 一个 checkbox，可以勾选。
+并在 reset 所在行添加一个按钮 export debug info: 
+功能是：将选中的item，以及每一个item的 Sentence info 都导出为一个文件，
+我添加上 错误分析 后，可以把这些文件发给你。
+
+
+//mr:: 2026_11_11 20_55_07
+
+Moore’s Law has held generally true to this day, 
+and its reliable projection of performance to price 
+allowed two generations of young entrepreneurs,
+including Steve Jobs and Bill Gates, to create cost projections for their forward-leaning products.
+
+Lang eventually gave Jobs the carbon microphone that had fascinated him, 
+and he turned him on to Heathkits, 
+those assemble-it-yourself kits for making ham radios and other 
+electronic gear that were beloved by the soldering set back then.
+
+
+//mr:: 2026_11_11 19_44_38
+
+在实现 规则编辑器 之前，先添加一个规则并测试这个规则：
+我称这个规则为 “拖后单身狗”：
+
+一个名词(或名词短语） + 一个单一的Ved（或一个动词短语的被动形式：the books referred to)
+作为一个独立的名词性成分（名词是被修饰成分）。
+典型区别就是 ：
+1.  如果 主语+谓语 在结构上是满足 上面形式上的结构，但不算是“拖后单身狗”。
+
+合格的例句：
+例1：
+Jobs’s father had once taught him that a drive for perfection meant caring
+about the craftsmanship even of the parts unseen.  
+
+-- unseen 修饰 the parts.
+
+
+例2：
+The Apple II would be marketed, in various models, for the next sixteen
+years, with close to six million sold.
+-- sold 修饰 six million.
+
+例3：
+In fact we can see where the road not taken led.
+--- not taken 修饰 the road，led是 谓语， the road是主语
+
+例4：
+He was a man possessed.
+-- possessed 修饰 a man.
+
+例5：
+iTunes for Windows is probably the best Windows app ever
+written.
+-- written 修饰 app，中间有个ever。
+
+例6：
+In front of the
+two hundred managers gathered, he pulled the iPod out of his pocket. 
+-- gathered修饰 managers
+
+例7：
+He was referring to the fact that for the movies already
+made.
+-- made修饰 the movies, 中间有个already。
+
+例8：
+at most of his annual Top 100 retreats, the tablet was among the
+future projects discussed. 
+-- discussed 修饰 the future projects.
+
+
+不合格的例句：
+
+例11：
+
+The only thing it didn’t seem to know how to do was to wait for the wild
+cheering and shrieks that erupted.
+--- 因为 that erupted 是从句。
+
+例22：
+That was the only app that ran
+--- 因为 that ran 是从句。
+
+例33：
+
+a Mac user who upgraded would notice a lot of new features but not
+a whole new interface.
+--- 因为 who upgrade 是从句。
+
+
+
+
+
+
+
+
+//mr:: 2026_11_11 19_26_38
+
+学习这些内容，到用户自己可以编写规则，需要一些时间。
+现有的，已经在 Sytanx这个列举出的 规则，需要你帮我实现，并
+在保存到 syntax_rules.json 中，用户可以在编辑窗口中选择某个规则，并看到
+它的具体内容。
+
+//mr:: 2026_11_11 19_04_00
+
+是你帮我实现了这个规则。
+如果我需要添加其它规则，需要有这样一个 规则 编辑工具。编辑，测试OK的规则 变成 语法结构。
+这些结构在  Syntax 页面中，作为可选项，供用户选择，实现全文搜索定位。
+
+
+
+//mr:: 2026_11_11 19_00_58
+你提醒到：
+Structural matches are not a semantic subjunctive verdict.
+Dependency-based subject/object analysis can be incomplete or incorrect.
+
+那么，如果要做 semantic subjunctive verdict，如何才能实现？前面分析了句子成份的结果是正确的话，
+其实，也可以准确判断 would have done这样的虚拟语气了，
+
+
+//mr:: 2026_11_11 18_21_12
+
+在Test页面：
+
+输入 这个 句子  She would probably not have written it.
+点击 analyse 按钮，
+在 Matches中输出：
+-----
+ She would probably not have written it.
+
+Structures: would have + past participle (candidate)
+
+Verb chain: would probably not have written
+Normalized: would have write
+Labels: would have + past participle (candidate)
+  would: lemma=would; tag=MD; dep=aux; head=written
+  have: lemma=have; tag=VB; dep=aux; head=written
+  written: lemma=write; tag=VBN; dep=ROOT; head=written
+
+Subject:  She
+Predicate: written
+Object/complement: it
+
+Structural matches are not a semantic subjunctive verdict.
+Dependency-based subject/object analysis can be incomplete or incorrect.
+-----
+由这些信息看， 这个句子是满足 Structures: would have + past participle (candidate) 结构的。
+在分析过程中 “智能地” 剔除 “ probably not” 这部分 ，这个工作是谁做的（这个 剔除 功能是谁实现的？就）
+
+
+//mr:: 2026_11_11 18_15_16
+
+在Syntax页，在当前PDF文件搜索：
+有个结果：
+Matching sentences: 111
+Matching verb chains: 115
+
+是什么意思？
+
+//mr:: 2026_11_11 17_23_14
+
+1. 生成一个 与 Annotation 同级别的 窗口（Text Search and Analysis），布局也类似。
+2. 在这个窗口中添加 第一个TAB页：Syntax。
+把查询 “虚拟语气”和“进行时”的交互过程和结果输出的 UI 做在这个TAB页。
+3. 可能先要做一些验证工作：添加第二个TAB页：Test.
+在Test这个页中，做与测试有关的交互功能。
+
+提出你的解决方法和实施步骤。
+
+
+//mr:: 2026_11_11 16_17_13
+
+我们把 PDF文件中（不包含注释）所有文字内容，就看作是TXT格式的（应该可以读取出来）。
+如果要做文本分析：
+1. 找出自然段，找出句子 等等.
+2. 对句子分出 语法成分，主语，谓语，宾语
+3. 找出使用了 would have done，might have done，could have done， will have done 结构（
+这些结构存在缩写 而且 done 是一个 cover term， 不同的动词用使用自己的过去分词形式）
+4. 找出所有的 使用了 进行时 的句子。
+
+类似上面的功能（只针对英语）如何实现？
+是否需要用 spaCy这个库？或者其它更合适的库。
+我还不知道我的项目中是否已经安装了这个库没有？
+
+
+//mr:: 2026_11_11 15_43_25
+
+"As he entered" 这个字符串  在原文中 是  "As he entered,"
+如果我 勾选了 whole word 选项，则不会“命中”。
+但，按常识，标点符号不应该影响“whold word”的定义。
+
+提出你的解决方法和实施步骤。
+
+
+
+
+//mr:: 2026_11_11 14_46_38
+再添加一个TAB页（在Annotations窗口），功能：全文搜索。
+交互方式 与 FreeText页中实现的 搜索功能类似（但不会包含 excluding 设置）
+
+提出你的解决方法和实施步骤。
+
+//mr:: 2026_11_11 14_15_59
+
+两个页码 输入框 的宽度可以随 容器宽度 自动填满宽度。
+
+添加一个分类信息（下拉列表框）：颜色的 Opacity 值，也是一个下面选项框（功能和 Color，Type下拉框 类似：可以 选择 All或None）
+
+颜色下拉框：在颜色的数字 旁边要 显示这个颜色（但不包含 Opacity的效果，纯颜色）
+
+在注释列表中的颜色：需要显示与Opacity叠加后的，实际效果。
+
+
+//mr:: 2026_11_11 13_43_36
+
+info区域内部 改成 TAB元素，
+两个TAB页，分别是 general info，annotation info,
+这样纵向空间占据更少。
+
+
+//mr:: 2026_11_11 13_25_47
+Type，Color 下拉按钮，均向左靠，不要居中显示。并且，提供一个none下拉项：表示一个也不选，
+这个选项不用刷新列表，因为用户马上要做到的是 选择某一个 类型 或 颜色。
+
+文件名，路径，Loaded，Showing 这些信息，显示在最下面的 info区域（将info区域分成上下两部分：
+总信息区；个体信息区）
+
+“range" 这个字符串去掉。
+
+“sort” 这个字符添加 在 排序类型 和  升序降序 下拉列表的 同一行 的最左边。
+
+
+//mr:: 2026_11_11 12_46_48
+
+加载 过程 时间可能比较长，需要异步实现，不要在UI线程中执行
+
+
+//mr:: 2026_11_11 12_35_18
+
+在Annotations窗口中，添加一个 新TAB页 实现这个功能，原有Anno，不修改。
+
+”首次查看各文件的 Anno 时建立“ 改成 ：添加一个 ”load all” 按钮，手动触发读取当前
+激活文件的所有注释进入列表。
+
+//mr:: 2026_11_11 12_06_08
+
+在 右侧 窗口 Annotations的 Anno页，显示的每一页的 注释列表 和  注释Info。
+我需要改成显示整个PDF 的 注释列表和注释Info，并且添加一些筛选功能（依据: 类型，时间，升序降序，页码范围，颜色 等等）
+注释作为PDF文件的原生数据，所以渲染PDF文件时，依据存在于内存中了。因为一个文件的注释可以有上千上万个，同时可以
+打开有多个PDF文件，注释列表是否需要考虑 视图 有关的 缓存和分页机制（估计应该没有必要）。
+
+//mr:: 2026_11_06 13_47_26
+
+添加功能： Auto Fit into one line
+在Auto Fit右键菜单下面添加一个 菜单项： 
+Auto Fit into one line
+
+功能：如果FreeText向右拓宽已经到底，运行向左拓宽，尽量将内容 放置 在一行。
+
+//mr:: 2026_11_06 11_57_36
+
+但有一段 PDF文本内容，被选中时（不是注释，例如高亮注释被选中时），用户可以 高亮 这段内容，也可以拷贝
+这段内容到 clipboard。
+添加交互：
+当有内容被选中时，添加鼠标右键菜单，实现：高亮和拷贝。
+
+
+//mr:: 2026_11_05 09_59_30
+
+FreeText 通过 Ctrl + 鼠标左键拖动，实现copy功能（在本页内）。
+需要添加功能：选择对象为 Freetext，可以复制这个它。 
+1。 右键菜单添加 copy。 2。响应 ctrl + C 。 
+用户到了其它页面或本页，也可以按 Ctrl +V 实现 copy功能。
+
+//mr:: 2026_11_04 11_12_55
+
+交互过程修改：
+
+1. 为最近目录列表添加鼠标右键菜单，菜单项 copy foldername，open，remove 3个功能。
+2. 如果一个已经存在的freetext，处于被选中状态，则，用F2 切换 “进入编辑状态（开始从上内容的末尾）”和 
+“接收内容修改，退出编辑状态” 
+
+//mr:: 2026_11_02 10_18_40
+1.
+在 [回复 2026年11月01日 09时55分16秒] 已经实现的基础上，
+添加 一个 ` （第二段快捷） 对应 模拟键盘输入  capslock + ` 。
+
+2.
+第一段快捷键 触发后 右下角显示的提示窗口：变大，字体变大，窗口有阴影效果，窗口背景加深（明显
+与APP主体的灰色调形成对比）
+
+
+
+//mr:: 2026_11_01 11_12_48
+
+每个显示PDF文件的TAB，的标题位置，显示文件名
+1. 不用显示 ".pdf"
+2. 标题位置 添加 鼠标左键拖动功能，移动 TAB 的左右顺序。
+3. 如果是side by side显示，不能跨越 side 拖动TAB。
+4. 标题位置的右键菜单末尾 添加 3个菜单项：
+关闭左边所有
+关闭右边所有
+关闭其它所有
+
+
+//mr:: 2026_11_01 11_12_44
+
+第二段 的  D、F、G 不用 触发 模拟按键。它们的最终效果就是：“切换 FreeText → 在记录的位置打开新输入框”。
+既是生成一个新FreeText，等待用户输入。
+
+
+//mr:: 2026_11_01 08_59_46
+
+试验成功。
+
+现在可以实现我们的分段快捷键，并定义其触发功能了。
+流程上是复刻 betternotes项目中的那种 分段快捷键。
+1. 分段快捷键分两段（都setting中添加，设置项）
+2. 第一段触发后，（例如 用 Ctrl+B 触发）
+APP右下角弹出 第二段快捷的信息提示框。持续一定时间，过了一定时间（这个时间在setting中添加设置项），取消操作。
+例如：第二段快捷键是 q,w,e,r,t,a,s,d,f,g
+依次，对应模拟键盘按键“capslock + 1，2，3，4，5，6，7，8，9，0”
+具体输入什么字符串，就由AHK来实现。
+
+//mr:: 2026_11_01 08_32_06
+
+我运行了一个AHK程序，它 在收到 capslock + 1, 2, 3 ... 时，会“在光标处” 模拟键盘输入特定的字符串。
+在我们的APP，需要先做作一个试验：
+无论处于什么注释输入模式（包含 TEXT 模式），我按一个快捷键，触发功能：
+1. 进入 FreeText 模式。
+2. 在鼠标光标所在位置 生成一条新的FreeText，进入文本输入状态。
+3. 模拟输入 capslock + 1 。 试试是否可以触发 AHK 程序，从而输入特定字符串。
+即：用一个快捷键触发一系列操作。
+
+
+//mr:: 2026_10_31 08_01_45
+
+前面提到过 AHK 截获了 快捷键 （我的AHK是Version 1.1.33.10），导致为 触发高亮颜色选择 的快捷键没有效果。
+
+AHK的其中一句脚本是：
+
+!+s::
+	ChooseColorOfHightlight(40,0)
+return
+
+如何让 AHK "放行“ 我的APP？
+
+
+//mr:: 2026_10_30 15_28_10
+
+可以改进一个UI交互：注释输入类型 FreeText被激活时，也可以有 “Text”模式下：拖动鼠标，选择文本，触发高亮，生成
+高亮注释，但不进入 高亮注释输入 状态的功能。但鼠标双击，只能有一个作用：生成新的FreeText，这是它和“
+Text“模式的区别。
+
+//mr:: 2026_10_30 12_22_41
+
+现在：输入 freetext的时候，freetext的文本输入框的左上角与 freetext鼠标指针字符所在范围（是一个字符 A）
+的中间位置（纵向） 一致。改成：与 与 freetext鼠标指针字符所在范围 上边沿 对齐。
+
+
+//mr:: 2026_10_29 05_25_13
+
+实际使用情况： 人眼判断，宽度是够了，可以一行容纳所有文字，但实际上不行。
+人为手动
+再调宽一些，就可以。 可以优化吗
+
+
+//mr:: 2026_10_29 05_25_11
+有个BUG：
+
+处于 FreeText模式，在某处双击鼠标左键，出现了FreeText文本输入交互界面，这时 按 “Esc“
+退出，这在页面上的所有 注释 都被复制了一份，没有一份复制品出现在原注释的左上方一点。
+
+
+//mr:: 2026_10_29 03_17_21
+
+Text状态，一段文字有3行，选中第2行，在第1，3行位置，单击鼠标，取消选中第2行。
+但是在 这段文字以外的 明显的空白区域，单击鼠标左键，确无法取消选中第2行。
+
+
+//mr:: 2026_10_29 03_11_27
+
+有一个特殊的生成 高亮注释 的工作流：
+
+“Text”状态，选中了 一段 文本，这时 如果 触发“高亮”，则：
+以默认演示，以所选文本，生成高亮注释。生成后，保留在“Text”状态。
+
+就是说，在没有 选中 一段文本时， 触发“高亮”，才会进入 “高亮”状态。
+
+
+//mr:: 2026_10_29 02_35_55
+1.
+
+工具栏上的 4种表示annotation类似的按钮，和setting种快捷键，用于触发切换“当前注释类型”。
+触发 ”FreeText“ 进入 “FreeText”注释输入状态，再次触发，切换到 “Text”状态。
+
+修改为： 再次触发，状态不变。
+
+2. 
+有时，多次点击这个4个按钮时，“Text”按钮右边的内容 左右位置 来回变化。
+点击 Enter Editing时，其右边的 布局 也会有偏移。
+
+不应该有这种 位置 偏移。
+
+
+//mr:: 2026_10_28 14_52_15 
+右侧 Props可以编辑属性， 当编辑freetext类型时，但修改的属性是它的文本内容时，交互需要改改：
+不要一旦 输入内容，修改一点内容，就去修改和渲染FreeText，而是 添加一个“Apply Text” 按钮，
+一旦 Text内容变化，Apply Text就变成可以的。如果在跳转到其它annotation时，Text有脏数据，提示用户。
+
+
+
+//mr:: 2026_10_28 07_21_19
+
+同时需要在setting中，添加一个
+current PDF file列表的项，添加了鼠标右键菜单（4个菜单项），需要添加到
+PDF渲染TAB页面的tab title的右键菜单（添加在后面）
+
 //mr:: 2026_10_27 07_33_28
 在betternotes项目中，
-我们为recent file，current file列表的项，添加了鼠标右键菜单：
+我们为recent file，current PDF file列表的项，添加了鼠标右键菜单：
 相同的右键菜单，在我们的项目中也需要。
 
 同时需要在setting中，添加一个 MoveToPathList 设置项，用于读取 可能的 移动目录 的目的地目录。
-
-
 
 //mr:: 2026_10_27 07_23_17
 

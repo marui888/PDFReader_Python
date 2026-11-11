@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from app.services.global_hotkey import DEFAULT_ACTIVATE_SHORTCUT, shortcut_conflict
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -23,6 +25,10 @@ from app.services.shortcuts import (
     merged_shortcuts,
 )
 from app.widgets.shortcut_editor import ShortcutEditor
+from app.services.segmented_shortcuts import (
+    DEFAULT_SEGMENTED_KEYS, clamp_segmented_wait, normalize_segmented_keys,
+    segmented_action_label, segmented_key_conflicts, valid_segmented_key,
+)
 
 
 def show_error(window, title: str, exc: Exception) -> None:
@@ -65,6 +71,7 @@ def ask_unsaved_document_action(window, action_text: str) -> str:
         "Save Full Rewrite",
         QMessageBox.ButtonRole.AcceptRole,
     )
+    save_full_button.setEnabled(bool(window.confirm_before_save_incrementally))
     discard_button = message_box.addButton(
         "Discard",
         QMessageBox.ButtonRole.DestructiveRole,
@@ -170,6 +177,14 @@ def open_settings(window) -> None:
     quick_audit_detailed_checkbox.setChecked(window.quick_audit_detailed)
     normal_layout.addWidget(quick_audit_detailed_checkbox)
 
+    info_dialog_checkbox = QCheckBox("Confirm or Extra info dialog")
+    info_dialog_checkbox.setChecked(window.confirm_before_save_incrementally)
+    info_dialog_checkbox.setToolTip(
+        "Show confirmation before Save Incremental and completion dialogs after Save Incremental / Rename.\n"
+        "Confirm Rename and MoveTo completion dialogs are always shown."
+    )
+    normal_layout.addWidget(info_dialog_checkbox)
+
     save_incremental_safety_default_checkbox = QCheckBox("Default backup and QPDF check for Save Incremental")
     save_incremental_safety_default_checkbox.setChecked(window.save_incremental_safety_default)
     normal_layout.addWidget(save_incremental_safety_default_checkbox)
@@ -236,7 +251,14 @@ def open_settings(window) -> None:
     shortcut_edits: dict[str, ShortcutEditor] = {}
     selected_shortcut_key: dict[str, str | None] = {"key": None}
     current_shortcuts = merged_shortcuts(getattr(window, "shortcuts", {}))
-    shortcut_keys = list(DEFAULT_SHORTCUTS)
+    global_shortcut_edit = ShortcutEditor("global_activate_shortcut")
+    global_shortcut_edit.set_shortcut_text(window.global_activate_shortcut)
+    global_shortcut_edit.setToolTip("Windows global activate/minimize toggle. Default: Ctrl+Alt+E. Clear to disable.")
+    global_shortcut_edit.focused.connect(
+        lambda key: selected_shortcut_key.__setitem__("key", key)
+    )
+    shortcuts_forms[0].addRow("Global Activate Shortcut", global_shortcut_edit)
+    shortcut_keys = [key for key in DEFAULT_SHORTCUTS if key != "freetext_segmented_prefix"]
     split_index = (len(shortcut_keys) + 1) // 2
     for index, key in enumerate(shortcut_keys):
         edit = ShortcutEditor(key)
@@ -256,6 +278,35 @@ def open_settings(window) -> None:
     shortcuts_layout.addLayout(reset_layout)
     shortcuts_layout.addStretch(1)
     tabs.addTab(shortcuts_page, "Shortcuts")
+
+    segmented_page = QWidget(dialog)
+    segmented_layout = QVBoxLayout(segmented_page)
+    segmented_form = QFormLayout()
+    prefix_edit = ShortcutEditor("freetext_segmented_prefix")
+    prefix_edit.set_shortcut_text(current_shortcuts.get("freetext_segmented_prefix", "Ctrl+B"))
+    prefix_edit.setToolTip("先按第一段，再松开按键，按提示输入第二段。清空表示禁用。")
+    prefix_edit.focused.connect(lambda key: selected_shortcut_key.__setitem__("key", key))
+    shortcut_edits["freetext_segmented_prefix"] = prefix_edit
+    segmented_form.addRow("第一段快捷键", prefix_edit)
+    segmented_wait_spin = QDoubleSpinBox()
+    segmented_wait_spin.setRange(0.5, 30)
+    segmented_wait_spin.setSingleStep(0.5)
+    segmented_wait_spin.setSuffix(" 秒")
+    segmented_wait_spin.setValue(clamp_segmented_wait(getattr(window, "segmented_shortcut_wait_sec", 2)))
+    segmented_form.addRow("等待第二段的时间", segmented_wait_spin)
+    segmented_edits = {}
+    second_keys = normalize_segmented_keys(getattr(window, "segmented_shortcut_keys", {}))
+    for slot, default in DEFAULT_SEGMENTED_KEYS.items():
+        edit = ShortcutEditor(f"segmented_{slot}")
+        edit.set_shortcut_text(second_keys[slot])
+        edit.setToolTip(f"第二段默认按键：{default}；清空表示禁用。")
+        segmented_edits[slot] = edit
+        segmented_form.addRow(f"第二段 {default}：{segmented_action_label(slot)}", edit)
+    segmented_layout.addLayout(segmented_form)
+    reset_segmented = QPushButton("Reset Segmented Defaults")
+    segmented_layout.addWidget(reset_segmented)
+    segmented_layout.addStretch(1)
+    tabs.addTab(segmented_page, "Segmented Shortcuts")
 
     button_layout = QHBoxLayout()
     button_layout.addStretch(1)
@@ -287,6 +338,11 @@ def open_settings(window) -> None:
                 "One shortcut is assigned to multiple actions:\n\n" + "\n".join(lines),
             )
             return None
+        global_conflict = shortcut_conflict(global_shortcut_edit.shortcut_text(), shortcuts)
+        if global_conflict is not None:
+            show_warning(window, "Shortcut conflict", "Global Activate Shortcut conflicts with: "
+                         + SHORTCUT_LABELS.get(global_conflict, global_conflict))
+            return None
         return shortcuts
 
     def current_shortcut_values() -> dict[str, str]:
@@ -302,30 +358,57 @@ def open_settings(window) -> None:
             conflict_keys.add(second_key)
         for key, edit in shortcut_edits.items():
             edit.set_conflict(key in conflict_keys)
+        global_conflict = shortcut_conflict(global_shortcut_edit.shortcut_text(), current_shortcut_values())
+        global_shortcut_edit.set_conflict(global_conflict is not None)
+        if global_conflict is not None:
+            shortcut_edits[global_conflict].set_conflict(True)
 
     def reset_selected_shortcut() -> None:
         shortcut_key = selected_shortcut_key.get("key")
         if not shortcut_key:
             return
+        if shortcut_key == "global_activate_shortcut":
+            global_shortcut_edit.set_shortcut_text(DEFAULT_ACTIVATE_SHORTCUT)
+            return
         shortcut_edits[shortcut_key].set_shortcut_text(DEFAULT_SHORTCUTS.get(shortcut_key, ""))
         refresh_shortcut_conflict_styles()
 
     def reset_all_shortcuts() -> None:
+        global_shortcut_edit.set_shortcut_text(DEFAULT_ACTIVATE_SHORTCUT)
         for key, edit in shortcut_edits.items():
             edit.set_shortcut_text(DEFAULT_SHORTCUTS.get(key, ""))
+        for slot, edit in segmented_edits.items():
+            edit.set_shortcut_text(DEFAULT_SEGMENTED_KEYS[slot])
+        segmented_wait_spin.setValue(2)
+        refresh_segmented_conflicts()
         refresh_shortcut_conflict_styles()
 
     def apply_settings() -> bool:
         shortcuts = collect_shortcuts()
         if shortcuts is None:
             return False
+        second_keys = {slot: edit.shortcut_text() for slot, edit in segmented_edits.items()}
+        if (not valid_segmented_key(shortcuts.get("freetext_segmented_prefix", ""))
+                or any(not valid_segmented_key(text) for text in second_keys.values())):
+            show_warning(window, "Segmented Shortcuts", "每一段只能设置一次按键组合；Esc、删除键及 Tab 不可使用。")
+            return False
+        if segmented_key_conflicts(second_keys):
+            show_warning(window, "Segmented Shortcuts", "第二段按键重复，请修改标红的设置项。")
+            return False
 
+        try:
+            window.global_hotkey_service.apply(global_shortcut_edit.shortcut_text())
+        except Exception as exc:
+            show_error(window, "Global Activate Shortcut unavailable (possibly occupied)", exc)
+            return False
+        window.global_activate_shortcut = window.global_hotkey_service.text
         window.set_foxit_freetext(foxit_checkbox.isChecked())
         window.use_popup_freetext_input = popup_freetext_checkbox.isChecked()
         window.use_graphics_freetext_editor = graphics_freetext_editor_checkbox.isChecked()
         window.extract_highlight_text_on_reindex = extract_highlight_text_checkbox.isChecked()
         window.quick_audit_detailed = quick_audit_detailed_checkbox.isChecked()
         window.save_incremental_safety_default = save_incremental_safety_default_checkbox.isChecked()
+        window.confirm_before_save_incrementally = info_dialog_checkbox.isChecked()
         window.freetext_font_size_min = max(1, font_min_spin.value())
         window.freetext_font_size_max = max(window.freetext_font_size_min, font_max_spin.value())
         window.default_freetext_font_size = window.clamp_freetext_font_size(font_size_spin.value())
@@ -338,6 +421,8 @@ def open_settings(window) -> None:
         window.qpdf_bin_dir = qpdf_bin_dir_edit.text().strip()
         window.move_to_path_list = move_path_edit.text().strip()
         window.shortcuts = shortcuts
+        window.segmented_shortcut_keys = second_keys
+        window.segmented_shortcut_wait_sec = segmented_wait_spin.value()
         window.apply_shortcuts()
         for key, edit in shortcut_edits.items():
             edit.setText(window.shortcuts.get(key, ""))
@@ -358,8 +443,27 @@ def open_settings(window) -> None:
     cancel_button.clicked.connect(lambda checked=False: dialog.reject())
     reset_selected_button.clicked.connect(lambda checked=False: reset_selected_shortcut())
     reset_all_button.clicked.connect(lambda checked=False: reset_all_shortcuts())
+    def refresh_segmented_conflicts() -> None:
+        values = {slot: edit.shortcut_text() for slot, edit in segmented_edits.items()}
+        conflicts = segmented_key_conflicts(values)
+        for slot, edit in segmented_edits.items():
+            edit.set_conflict(slot in conflicts or not valid_segmented_key(values[slot]))
+
+    def reset_segmented_defaults() -> None:
+        prefix_edit.set_shortcut_text("Ctrl+B")
+        segmented_wait_spin.setValue(2)
+        for slot, edit in segmented_edits.items():
+            edit.set_shortcut_text(DEFAULT_SEGMENTED_KEYS[slot])
+        refresh_segmented_conflicts()
+        refresh_shortcut_conflict_styles()
+
+    reset_segmented.clicked.connect(lambda checked=False: reset_segmented_defaults())
+    for edit in segmented_edits.values():
+        edit.textChanged.connect(lambda _text: refresh_segmented_conflicts())
+    refresh_segmented_conflicts()
     for edit in shortcut_edits.values():
         edit.textChanged.connect(lambda _text="": refresh_shortcut_conflict_styles())
+    global_shortcut_edit.textChanged.connect(lambda _text="": refresh_shortcut_conflict_styles())
     refresh_shortcut_conflict_styles()
 
     dialog.exec()

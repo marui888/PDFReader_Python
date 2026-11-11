@@ -58,6 +58,8 @@ class ViewHistoryController:
     def go_back(self) -> None:
         if not self.back_stack:
             return
+        if not self.window.annotation_controller.confirm_pending_props_text():
+            return
 
         current = self.current_location()
         location = self.back_stack.pop()
@@ -68,6 +70,8 @@ class ViewHistoryController:
 
     def go_forward(self) -> None:
         if not self.forward_stack:
+            return
+        if not self.window.annotation_controller.confirm_pending_props_text():
             return
 
         current = self.current_location()

@@ -21,7 +21,6 @@ def selected_text_from_areas(
     polygons: list[list[tuple[float, float]]],
     fallback_rects: list[fitz.Rect],
 ) -> str:
-    freetext_rects = page_freetext_rects(page)
     lines = page_text_lines(page)
 
     selected_lines: list[str] = []
@@ -29,8 +28,6 @@ def selected_text_from_areas(
         chars: list[str] = []
         for char in line:
             center = rect_center(char["bbox"])
-            if point_in_any_rect(center, freetext_rects):
-                continue
             if point_in_selection_area(center, polygons, fallback_rects):
                 chars.append(char["text"])
         text = "".join(chars).strip()
@@ -48,8 +45,24 @@ def highlight_quad_polygons(model) -> list[list[tuple[float, float]]]:
     return polygons
 
 
+def page_body_rawdict(page: fitz.Page, *, flags: int | None = None) -> dict:
+    """Extract body text without annotation appearances or source mutations.
+
+    Using an isolated page also retains get_text's unrotated coordinates and
+    font metrics. Filtering by annotation rectangles would remove real body
+    text underneath a FreeText as well.
+    """
+    options = {} if flags is None else {"flags": flags}
+    if page.first_annot is None:
+        return page.get_text("rawdict", **options)
+    with fitz.open() as copy:
+        copy.insert_pdf(page.parent, from_page=page.number, to_page=page.number,
+                        annots=False, links=False, widgets=False)
+        return copy[0].get_text("rawdict", **options)
+
+
 def page_text_lines(page: fitz.Page) -> list[list[dict]]:
-    raw = page.get_text("rawdict")
+    raw = page_body_rawdict(page)
     lines: list[list[dict]] = []
     for block in raw.get("blocks", []):
         for line in block.get("lines", []):

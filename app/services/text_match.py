@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 
@@ -84,31 +85,44 @@ def term_first_match(text: str, condition: TermCondition) -> tuple[int, int]:
         start = text.find(term)
         return (start, start + len(term)) if start >= 0 else (-1, -1)
 
-    start = 0
-    while True:
-        index = text.find(term, start)
-        if index < 0:
-            return -1, -1
-        end = index + len(term)
-        if has_space_boundaries(text, index, end):
-            return index, end
-        start = index + 1
+    return next(literal_match_spans(text, term, whole_word=True), (-1, -1))
 
 
 def whole_word_match_count(text: str, term: str) -> int:
-    count = 0
-    start = 0
+    return sum(1 for _ in literal_match_spans(text, term, whole_word=True))
+
+
+def literal_match_spans(text: str, term: str, *, whole_word: bool = False):
+    """Yield non-overlapping valid matches, consistent with literal replace.
+
+    Rejected boundaries advance only one character: an overlapping candidate
+    can still be the first valid match (e.g. 'a-a' in 'Xa-a-a,').
+    """
+    if not term:
+        return
+    cursor = 0
     while True:
-        index = text.find(term, start)
-        if index < 0:
-            return count
-        end = index + len(term)
-        if has_space_boundaries(text, index, end):
-            count += 1
-        start = index + 1
+        start = text.find(term, cursor)
+        if start < 0:
+            return
+        end = start + len(term)
+        if not whole_word or has_word_boundaries(text, start, end):
+            yield start, end
+            cursor = end
+        else:
+            cursor = start + 1
 
 
-def has_space_boundaries(text: str, start: int, end: int) -> bool:
-    left_ok = start == 0 or text[start - 1] == " "
-    right_ok = end == len(text) or text[end] == " "
+def is_word_character(character: str) -> bool:
+    # Combining marks belong to the preceding letter; punctuation, including
+    # apostrophes and hyphens, is a separator. Keep identifier underscores.
+    return character == "_" or unicodedata.category(character)[0] in {"L", "N", "M"}
+
+
+def has_word_boundaries(text: str, start: int, end: int) -> bool:
+    """Check the outer boundaries of a literal word or multi-word phrase."""
+    if not 0 <= start < end <= len(text):
+        return False
+    left_ok = start == 0 or not is_word_character(text[start - 1])
+    right_ok = end == len(text) or not is_word_character(text[end])
     return left_ok and right_ok

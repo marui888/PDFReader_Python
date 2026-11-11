@@ -73,6 +73,8 @@ class DocumentController:
 
     def open_pdf_path(self, path: Path, page_index: int = 0) -> bool:
         window = self.window
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return False
         if window.pdf_file_controller.busy:
             return False
         if window.bulk_annotation_controller.busy:
@@ -209,6 +211,7 @@ class DocumentController:
         try:
             window.document_tabs.addTab(self.document_tab_title(session))
             index = window.document_tabs.count() - 1
+            window.document_tabs.setTabData(index, session)
             self.update_document_tab_icon(index, session)
             window.document_tabs.setTabToolTip(index, str(session.path))
             window.document_tabs.setVisible(window.document_tabs.count() > 0)
@@ -216,7 +219,22 @@ class DocumentController:
             window.updating_document_tabs = False
 
     def document_tab_title(self, session: DocumentSession) -> str:
-        return self.elided_tab_file_name(session.path.name)
+        name = session.path.stem if session.path.suffix.lower() == ".pdf" else session.path.name
+        return self.elided_tab_file_name(name)
+
+    def sync_document_tab_order(self) -> None:
+        """Use tab identity so tabMoved/currentChanged signal ordering is harmless."""
+        window = self.window
+        if window.updating_document_tabs or window.document_tabs.count() != len(window.sessions):
+            return
+        ordered = [window.document_tabs.tabData(index) for index in range(window.document_tabs.count())]
+        if {id(session) for session in ordered} != {id(session) for session in window.sessions}:
+            return
+        active_index = window.active_session_index
+        active = window.sessions[active_index] if active_index is not None and 0 <= active_index < len(window.sessions) else None
+        window.sessions[:] = ordered
+        if active is not None:
+            window.active_session_index = next(index for index, session in enumerate(ordered) if session is active)
 
     def elided_tab_file_name(self, file_name: str, max_chars: int = 34) -> str:
         if len(file_name) <= max_chars:
@@ -265,6 +283,13 @@ class DocumentController:
             )
             return
 
+        if not window.annotation_controller.confirm_pending_props_text():
+            window.updating_document_tabs = True
+            try:
+                window.document_tabs.setCurrentIndex(window.active_session_index)
+            finally:
+                window.updating_document_tabs = False
+            return
         window.body_text_controller.exit()
         window.reading_workspace.sync.set_enabled(False)
 
@@ -344,6 +369,17 @@ class DocumentController:
         window.record_view_location_before_navigation()
         self.set_active_session(index, preserve_selection=True)
 
+    def load_same_directory_files(self, pdf_path: Path | None = None) -> None:
+        window = self.window
+        path = pdf_path if pdf_path is not None else window.pdf_path
+        if path is None:
+            return
+        host = getattr(window, "host_window", window)
+        host.show_navigation()
+        navigation = host.navigation_widget
+        navigation.setCurrentWidget(navigation.files_widget)
+        navigation.files_widget.load_directory(path.parent)
+
     def show_document_tab_context_menu(self, pos) -> None:
         window = self.window
         index = window.document_tabs.tabAt(pos)
@@ -354,7 +390,7 @@ class DocumentController:
         move_to_other_action = menu.addAction("Move to Other Pane")
         open_in_other_action = menu.addAction("Open in Other Pane")
         load_directory_action = menu.addAction("加载同目录文件")
-        target_directory = window.sessions[index].path.parent
+        target_path = window.sessions[index].path
         menu.addSeparator()
         save_incremental_action = menu.addAction("Save Incremental")
         backup_action = menu.addAction("Backup Current PDF")
@@ -362,10 +398,18 @@ class DocumentController:
         qpdf_rewrite_action = menu.addAction("QPDF Rewrite Current PDF")
         menu.addSeparator()
         close_action = menu.addAction("Close")
-        close_others_action = menu.addAction("Close Others")
         close_all_action = menu.addAction("Close All")
-        close_others_action.setEnabled(len(window.sessions) > 1)
         close_all_action.setEnabled(bool(window.sessions))
+        menu.addSeparator()
+        host = getattr(window, "host_window", window)
+        host.pdf_file_controller.add_file_actions(menu, window.sessions[index].path)
+        menu.addSeparator()
+        close_left_action = menu.addAction("关闭左边所有")
+        close_right_action = menu.addAction("关闭右边所有")
+        close_others_action = menu.addAction("关闭其它所有")
+        close_left_action.setEnabled(index > 0)
+        close_right_action.setEnabled(index < len(window.sessions) - 1)
+        close_others_action.setEnabled(len(window.sessions) > 1)
 
         selected_action = menu.exec(window.document_tabs.mapToGlobal(pos))
         if selected_action == move_to_other_action:
@@ -373,11 +417,7 @@ class DocumentController:
         elif selected_action == open_in_other_action:
             window.reading_workspace.open_in_other(window, index)
         elif selected_action == load_directory_action:
-            host = getattr(window, "host_window", window)
-            host.show_navigation()
-            navigation = host.navigation_widget
-            navigation.setCurrentWidget(navigation.files_widget)
-            navigation.files_widget.load_directory(target_directory)
+            self.load_same_directory_files(target_path)
         elif selected_action == save_incremental_action:
             self.set_active_session(index, preserve_selection=True)
             window.save_incremental()
@@ -394,11 +434,17 @@ class DocumentController:
             self.close_document_tab(index)
         elif selected_action == close_others_action:
             self.close_other_document_tabs(index)
+        elif selected_action == close_left_action:
+            self.close_relative_document_tabs(index, "left")
+        elif selected_action == close_right_action:
+            self.close_relative_document_tabs(index, "right")
         elif selected_action == close_all_action:
             self.close_all_document_tabs()
 
     def current_clean_pdf_path_for_external_operation(self, operation_name: str) -> Path | None:
         window = self.window
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return None
         if window.doc is None or window.pdf_path is None:
             main_window_dialogs.show_warning(window, operation_name, "No PDF is open.")
             return None
@@ -481,6 +527,8 @@ class DocumentController:
         window = self.window
         if index < 0 or index >= len(window.sessions):
             return True
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return False
         if index == window.active_session_index and window.inline_freetext_editor.is_active():
             window.inline_freetext_editor.accept_current()
         document = window.sessions[index].document
@@ -494,21 +542,28 @@ class DocumentController:
         return True
 
     def close_other_document_tabs(self, keep_index: int) -> bool:
+        return self.close_relative_document_tabs(keep_index, "others")
+
+    def close_relative_document_tabs(self, keep_index: int, side: str) -> bool:
         window = self.window
         if keep_index < 0 or keep_index >= len(window.sessions):
             return True
 
-        keep_path = window.sessions[keep_index].path
-        index = len(window.sessions) - 1
-        while index >= 0:
-            if index != keep_index:
-                if not self.close_document_tab(index):
-                    return False
-                if index < keep_index:
-                    keep_index -= 1
-            index -= 1
+        keep = window.sessions[keep_index]
+        if side == "left":
+            targets = window.sessions[:keep_index]
+        elif side == "right":
+            targets = window.sessions[keep_index + 1:]
+        elif side == "others":
+            targets = [session for session in window.sessions if session is not keep]
+        else:
+            raise ValueError(f"Unknown tab closing direction: {side}")
+        for target in reversed(targets):
+            index = next((i for i, session in enumerate(window.sessions) if session is target), None)
+            if index is not None and not self.close_document_tab(index):
+                return False
 
-        remaining_index = self.session_index_for_path(keep_path)
+        remaining_index = next((i for i, session in enumerate(window.sessions) if session is keep), None)
         if remaining_index is not None:
             self.set_active_session(remaining_index, preserve_selection=True)
         return True
@@ -653,6 +708,8 @@ class DocumentController:
 
     def confirm_unsaved_changes(self, action_text: str) -> bool:
         window = self.window
+        if not window.annotation_controller.confirm_pending_props_text():
+            return False
         if window.doc is None or not window.is_dirty:
             return True
 
@@ -674,6 +731,8 @@ class DocumentController:
         window = self.window
         if index < 0 or index >= len(window.sessions):
             return True
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return False
 
         self.save_active_session_state()
         session = window.sessions[index]
@@ -699,6 +758,8 @@ class DocumentController:
 
     def save(self, confirm: bool = True) -> bool:
         window = self.window
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return False
         if window.doc is None:
             return True
         if not self.index_allows_save():
@@ -734,6 +795,8 @@ class DocumentController:
 
     def save_incremental(self, confirm: bool = True) -> bool:
         window = self.window
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return False
         if window.doc is None:
             return True
         if not self.index_allows_save():
@@ -749,22 +812,24 @@ class DocumentController:
 
         try:
             window.log_debug(f"Save Incremental started: {window.pdf_path}")
-            run_safety_checks = True
-            if confirm:
+            window.log_current_page_state_snapshot("Before incremental save state snapshot")
+            if not window.doc.can_save_incrementally():
+                window.log_debug(f"Save Incremental unavailable: {window.pdf_path}")
+                if getattr(window.doc, "_pdfreader_body_text_deleted", False):
+                    message = "应用正文删除后，不能增量保存，必须完整重写"
+                elif getattr(window.doc, "_pdfreader_vector_deleted", False):
+                    message = "应用矢量图形删除后，不能增量保存，必须完整重写"
+                else:
+                    message = "This PDF cannot be saved incrementally. No fallback save was performed."
+                main_window_dialogs.show_warning(window, "Save Incremental", message)
+                return False
+
+            run_safety_checks = window.save_incremental_safety_default
+            if confirm and window.confirm_before_save_incrementally:
                 proceed, run_safety_checks = main_window_dialogs.confirm_save_incremental(window)
                 if not proceed:
                     window.log_debug("Save Incremental canceled by user")
                     return False
-
-            window.log_current_page_state_snapshot("Before incremental save state snapshot")
-            if not window.doc.can_save_incrementally():
-                window.log_debug(f"Save Incremental unavailable: {window.pdf_path}")
-                main_window_dialogs.show_warning(
-                    window,
-                    "Save Incremental",
-                    "This PDF cannot be saved incrementally. No fallback save was performed.",
-                )
-                return False
 
             backup_path = None
             report_path = None
@@ -781,11 +846,12 @@ class DocumentController:
                 details.append(f"Backup:\n{backup_path}")
             if report_path is not None:
                 details.append(f"QPDF report:\n{report_path}")
-            main_window_dialogs.show_information(
-                window,
-                "Saved",
-                "\n\n".join(details),
-            )
+            if window.confirm_before_save_incrementally:
+                main_window_dialogs.show_information(
+                    window,
+                    "Saved",
+                    "\n\n".join(details),
+                )
             return True
         except Exception as exc:
             window.log_debug(f"Save Incremental failed: {exc}")
@@ -1001,6 +1067,8 @@ class DocumentController:
 
     def save_as(self) -> bool:
         window = self.window
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return False
         if window.doc is None:
             return True
         if not self.index_allows_save():

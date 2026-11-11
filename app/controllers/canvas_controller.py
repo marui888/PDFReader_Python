@@ -12,14 +12,18 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem
 
 from app.canvas.annotation_items import AnnotationItemRenderer
 from app.canvas.annotation_locator import AnnotationLocator
+from app.canvas.text_search_locator import TextSearchLocator
 from app.models.annotation_model import DRAGGABLE_APP_TYPES, AnnotationModel
 from app.models.continuous_view import PageLayout, PageViewItem
+from app.services.pdf_text_extract import page_body_rawdict
 
 
 class CanvasController:
     def __init__(self, window) -> None:
         self.window = window
         self.annotation_locator = AnnotationLocator(window)
+        self.text_search_locator = TextSearchLocator(window)
+        self._text_lines_document = None
 
     def safe_remove_scene_item(self, item: QGraphicsItem | None) -> None:
         window = self.window
@@ -34,10 +38,12 @@ class CanvasController:
             return
 
     def render_page(self, preserve_selection: bool = False, keep_view_position: bool = False) -> None:
+        self.window.annotation_controller.copy_drag.reset()
         bulk = getattr(self.window, "bulk_annotation_controller", None)
         if bulk is not None and bulk.rendering_suspended:
             return
         self.annotation_locator.stop()
+        self.text_search_locator.stop()
         window = self.window
         window.body_text_controller.validate_context()
         workspace = window.reading_workspace
@@ -69,8 +75,7 @@ class CanvasController:
         window.page_item.setVisible(True)
         horizontal_value = window.view.horizontalScrollBar().value()
         vertical_value = window.view.verticalScrollBar().value()
-        window.text_lines_cache_page_index = None
-        window.text_lines_cache = None
+        self.clear_text_lines_cache()
         selected_annotation_id = window.selected_annotation_id if preserve_selection else None
 
         page_started_at = perf_counter()
@@ -242,6 +247,8 @@ class CanvasController:
         return cache[page_index]
 
     def invalidate_continuous_annotation_cache(self, page_index: int | None = None) -> None:
+        if page_index is None or self.window.text_lines_cache_page_index == page_index:
+            self.clear_text_lines_cache()
         cache = getattr(self.window, "continuous_annotation_cache", None)
         if cache is None:
             return
@@ -415,6 +422,10 @@ class CanvasController:
         first_index = max(0, min(visible_indexes) - window.continuous_cache_radius)
         last_index = min(len(window.continuous_page_layouts) - 1, max(visible_indexes) + window.continuous_cache_radius)
         target_indexes = set(range(first_index, last_index + 1))
+        props = window.properties_page
+        if (props is not None and props.has_pending_text() and props.model_key is not None
+                and props.model_key[:2] == (id(window), id(window.doc))):
+            target_indexes.add(props.model_key[2])
         before_items = set(window.continuous_page_items)
 
         for page_index in sorted(target_indexes):
@@ -582,6 +593,12 @@ class CanvasController:
 
     def unload_continuous_page(self, page_index: int) -> None:
         window = self.window
+        props = window.properties_page
+        if (not window.applying_property_change and props is not None and props.has_pending_text()
+                and props.model_key is not None
+                and props.model_key[:3] == (id(window), id(window.doc), page_index)):
+            # Keep the draft's annotation available while scrolling off-screen.
+            return
         item = window.continuous_page_items.pop(page_index, None)
         if item is None:
             return
@@ -602,6 +619,7 @@ class CanvasController:
 
     def clear_continuous_page_items(self) -> None:
         self.annotation_locator.stop()
+        self.text_search_locator.stop()
         window = self.window
         for item in list(getattr(window, "continuous_page_items", {}).values()):
             for annotation_item in item.annotation_items or []:
@@ -673,6 +691,8 @@ class CanvasController:
         window = self.window
         if window.doc is None:
             return False
+        if not window.annotation_controller.confirm_pending_props_text():
+            return False
         page_index = max(0, min(page_index, len(window.doc) - 1))
         self.build_continuous_page_layouts()
         window.scene.setSceneRect(self.continuous_scene_rect())
@@ -694,6 +714,8 @@ class CanvasController:
     def select_continuous_annotation_by_xref(self, page_index: int, xref: int) -> bool:
         window = self.window
         if window.doc is None or window.view_mode != "continuous":
+            return False
+        if not window.annotation_controller.confirm_pending_props_text():
             return False
         page_index = max(0, min(page_index, len(window.doc) - 1))
         models = self.continuous_load_page_annotations(page_index)
@@ -759,6 +781,9 @@ class CanvasController:
 
     def clear_continuous_selection_if_not_visible(self) -> None:
         window = self.window
+        props = window.properties_page
+        if props is not None and props.has_pending_text() and window.reading_workspace.active is window:
+            return
         if window.selected_annotation_id is None:
             return
         model = window.annotation_model_map.get(window.selected_annotation_id)
@@ -838,7 +863,7 @@ class CanvasController:
             window.continuous_suppress_scroll_sync = True
             try:
                 window.selected_annotation_id = None
-                window.clear_selection_items()
+                self.clear_annotation_items()
                 self.clear_continuous_page_items()
                 self.clear_continuous_annotation_cache()
                 window.annotation_model_map.clear()
@@ -865,6 +890,9 @@ class CanvasController:
     def refresh_annotation_overlay(self, preserve_selection: bool = True) -> None:
         window = self.window
         if window.doc is None:
+            return
+        if window.view_mode == "continuous":
+            self.refresh_after_batch_annotation_change(preserve_selection)
             return
 
         selected_annotation_id = window.selected_annotation_id if preserve_selection else None
@@ -1039,11 +1067,22 @@ class CanvasController:
             rects.append(self.highlight_rect_from_selected_chars(selected_chars, selected_boxes))
         return rects
 
+    def clear_text_lines_cache(self) -> None:
+        self.window.text_lines_cache_page_index = None
+        self.window.text_lines_cache = None
+        self._text_lines_document = None
+
     def current_page_text_lines(self, page: fitz.Page) -> list[list[dict]]:
         window = self.window
-        if window.text_lines_cache_page_index != page.number or window.text_lines_cache is None:
-            window.text_lines_cache = self.extract_text_lines(page)
+        document = page.parent
+        if (getattr(self, "_text_lines_document", None) is not document
+                or window.text_lines_cache_page_index != page.number or window.text_lines_cache is None):
+            lines = self.extract_text_lines(page)
+            window.text_lines_cache = lines
             window.text_lines_cache_page_index = page.number
+            # Compare document objects, not just page numbers or recyclable IDs.
+            # Invalidation also releases this reference before close/reopen.
+            self._text_lines_document = document
         return window.text_lines_cache
 
     def highlight_rect_from_selected_chars(self, selected_chars: list[dict], selected_boxes: list[fitz.Rect]) -> fitz.Rect:
@@ -1142,7 +1181,7 @@ class CanvasController:
         return fitz.Rect(rect)
 
     def extract_text_lines(self, page: fitz.Page) -> list[list[dict]]:
-        raw = page.get_text("rawdict")
+        raw = page_body_rawdict(page)
         lines: list[list[dict]] = []
         for block in raw.get("blocks", []):
             for line in block.get("lines", []):

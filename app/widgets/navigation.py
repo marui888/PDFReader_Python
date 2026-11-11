@@ -343,7 +343,7 @@ class NavigationWidget(QTabWidget):
         self.bookmarks_widget = BookmarksWidget()
         self.anchors_widget = AnchorsWidget()
         self.files_widget = NavigationFilesWidget()
-        self.addTab(self.bookmarks_widget, "目录")
+        self.addTab(self.bookmarks_widget, "书签")
         self.addTab(self.anchors_widget, "锚点")
         self.addTab(self.files_widget, "Files")
         self.setCurrentWidget(self.files_widget)

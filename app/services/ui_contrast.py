@@ -17,13 +17,17 @@ def _mix_color(base: tuple[int, int, int], target: tuple[int, int, int], amount:
 
 
 def ui_contrast_colors(contrast: int) -> dict[str, str]:
-    amount = clamp_contrast(contrast) / 100.0
+    # The confirmed red palette is calibrated to the user's Contrast=90.
+    # Keep the slider responsive without changing the saved setting.
+    amount = clamp_contrast(contrast) / 90.0
+    hover = _mix_color((255, 226, 226), (223, 116, 116), amount)
+    selected = _mix_color((255, 246, 246), (237, 179, 179), amount)
     return {
-        "hover": _mix_color((248, 248, 248), (186, 216, 255), amount),
-        "selected": _mix_color((242, 242, 242), (132, 185, 255), amount),
-        "pressed": _mix_color((234, 234, 234), (92, 160, 245), amount),
+        "hover": hover,
+        "selected": selected,
+        "pressed": selected,
         "tab": "#e7e7e7",
-        "tab_hover": _mix_color((236, 240, 246), (172, 207, 255), amount),
+        "tab_hover": hover,
         "tab_selected": "#ffffff",
     }
 
@@ -72,12 +76,19 @@ def menu_contrast_stylesheet(contrast: int) -> str:
 def button_combo_contrast_stylesheet(contrast: int) -> str:
     colors = ui_contrast_colors(contrast)
     return f"""
-    QPushButton:hover {{
+    QPushButton:enabled:hover,
+    QToolButton:enabled:hover {{
         background-color: {colors["hover"]};
         color: #111111;
     }}
-    QPushButton:pressed {{
+    QPushButton:enabled:pressed,
+    QToolButton:enabled:pressed {{
         background-color: {colors["pressed"]};
+        color: #111111;
+    }}
+    QPushButton:checked,
+    QToolButton:checked {{
+        background-color: {colors["selected"]};
         color: #111111;
     }}
     QComboBox:hover {{
@@ -107,22 +118,35 @@ def toolbar_contrast_stylesheet(contrast: int) -> str:
         padding: 0px;
         margin: 0px;
     }}
+    QToolBar#mainToolbar QToolButton {{
+        border: 1px solid transparent;
+        padding: 2px 4px;
+        margin: 0px;
+    }}
     QToolBar#mainToolbar QToolButton:!checked:hover {{
         background-color: {colors["hover"]};
         color: #111111;
-        border: 1px solid #8aaee6;
+        border: 1px solid {colors["selected"]};
     }}
     QToolBar#mainToolbar QToolButton:!checked:pressed {{
         background-color: {colors["pressed"]};
         color: #111111;
-        border: 1px solid #5b8def;
+        border: 1px solid {colors["pressed"]};
     }}
-    QToolBar#mainToolbar QToolButton:checked,
-    QToolBar#mainToolbar QToolButton:checked:hover,
+    QToolBar#mainToolbar QToolButton:checked {{
+        background-color: {colors["selected"]};
+        color: #111111;
+        border: 1px solid {colors["selected"]};
+    }}
+    QToolBar#mainToolbar QToolButton:checked:hover {{
+        background-color: {colors["hover"]};
+        color: #111111;
+        border: 1px solid {colors["selected"]};
+    }}
     QToolBar#mainToolbar QToolButton:checked:pressed {{
-        background-color: #0078d4;
-        color: #ffffff;
-        border: 1px solid #0078d4;
+        background-color: {colors["pressed"]};
+        color: #111111;
+        border: 1px solid {colors["pressed"]};
     }}
     """
 
@@ -156,7 +180,8 @@ def table_contrast_stylesheet(contrast: int) -> str:
     QTableWidget::item:hover {{
         background-color: {colors["hover"]};
     }}
-    QTableWidget::item:selected {{
+    QTableWidget::item:selected:active,
+    QTableWidget::item:selected:!active {{
         background-color: {colors["selected"]};
         color: #111111;
     }}
@@ -165,6 +190,22 @@ def table_contrast_stylesheet(contrast: int) -> str:
 
 def annotation_table_contrast_stylesheet(contrast: int) -> str:
     return table_contrast_stylesheet(contrast)
+
+
+def file_list_contrast_stylesheet(contrast: int) -> str:
+    colors = ui_contrast_colors(contrast)
+    return f"""
+    QListWidget::item {{ padding: 0px 2px; margin: 0px; }}
+    QListWidget::item:hover {{
+        background-color: {colors["hover"]};
+        color: #111111;
+    }}
+    QListWidget::item:selected:active,
+    QListWidget::item:selected:!active {{
+        background-color: {colors["selected"]};
+        color: #111111;
+    }}
+    """
 
 
 def document_tabbar_contrast_stylesheet(contrast: int) -> str:
@@ -184,7 +225,7 @@ def document_tabbar_contrast_stylesheet(contrast: int) -> str:
     }}
     QTabBar::tab:selected {{
         background: white;
-        border: 2px solid #4f7ecb;
+        border: 2px solid {colors["selected"]};
         border-bottom-color: white;
         font-weight: 700;
     }}

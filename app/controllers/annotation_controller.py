@@ -3,7 +3,7 @@ from __future__ import annotations
 import pymupdf as fitz
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPen
-from PySide6.QtWidgets import QApplication, QGraphicsItem, QGraphicsRectItem, QInputDialog, QMenu
+from PySide6.QtWidgets import QApplication, QGraphicsItem, QGraphicsRectItem, QGraphicsTextItem, QInputDialog, QMenu
 
 from app.main_window import dialogs as main_window_dialogs
 from app.canvas.annotation_interaction import AnnotationInteractionController
@@ -13,11 +13,15 @@ from app.models.annotation_model import ANNOTATION_COLORS, QUICK_HIGHLIGHT_COLOR
 from app.services.pdf_annotation_writer import PdfAnnotationWriter
 from app.services.pdf_text_extract import highlight_selected_text, selected_text_from_rects
 from app.models.undo import UndoAction
+from app.controllers.freetext_copy_controller import FreeTextCopyController
+from app.services.freetext_layout import measure_freetext_autofit
+from app.services.icons import annotation_cursor_top_offset, annotation_tool_cursor
 
 
 class AnnotationController:
     def __init__(self, window) -> None:
         self.window = window
+        self.copy_drag = FreeTextCopyController(window)
 
     def on_scene_selection_changed(self) -> None:
         window = self.window
@@ -38,6 +42,7 @@ class AnnotationController:
 
     def annotation_hit_at_scene_pos(self, scene_pos) -> tuple[str, str | None] | None:
         window = self.window
+        text_hit = None
         candidates: list[tuple[int, int, str, str | None]] = []
         for item in window.scene.items(scene_pos):
             item_role = item.data(2)
@@ -49,6 +54,14 @@ class AnnotationController:
             model = window.annotation_model_map.get(str(annotation_id))
             if model is None:
                 continue
+            if model.app_type == "arrow" and item_role == "arrow-hit-area" and window.active_tool in {None, "freetext"}:
+                if text_hit is None:
+                    text_hit = self.is_text_at_scene_pos(scene_pos)
+                if text_hit:
+                    # Keep the wide drag target on blank space, but let body
+                    # text win here. Actual arrow strokes/heads and handles
+                    # remain separate scene items and are still selectable.
+                    continue
             if (
                 model.app_type == "square"
                 and item_role != "resize-handle"
@@ -146,8 +159,13 @@ class AnnotationController:
         action = window.undo_action
         is_continuous = getattr(window, "view_mode", "single") == "continuous"
         try:
-            window.page_index = max(0, min(action.page_index, len(window.doc) - 1))
-            if action.operation == "delete":
+            if action.operation != "batch_property":
+                window.page_index = max(0, min(action.page_index, len(window.doc) - 1))
+            if action.operation == "batch_property":
+                for child in reversed(action.children or []):
+                    self.restore_annotation_property(child)
+                restored_xref = action.xref
+            elif action.operation == "delete":
                 restored_xref = self.restore_deleted_annotation(action)
             elif action.operation == "property":
                 restored_xref = self.restore_annotation_property(action)
@@ -155,7 +173,9 @@ class AnnotationController:
                 restored_xref = window.restore_undo_action(action)
             window.undo_action = None
             window.mark_dirty()
-            if is_continuous:
+            if action.operation == "batch_property":
+                window.canvas_controller.refresh_after_batch_annotation_change(preserve_selection=True)
+            elif is_continuous:
                 xref_to_select = restored_xref if restored_xref is not None else action.xref
                 self.refresh_continuous_page_after_geometry_edit(action.page_index, xref_to_select)
             else:
@@ -169,6 +189,22 @@ class AnnotationController:
 
     def restore_annotation_property(self, action: UndoAction) -> int | None:
         window = self.window
+        if action.app_type == "freetext":
+            page = window.doc[action.page_index]
+            annot = window.annotation_repo.find_page_annotation_by_xref(page, action.xref)
+            if annot is None:
+                raise RuntimeError("The annotation to undo was not found.")
+            model = window.annotation_repo.annotation_to_model(action.page_index, annot)
+            # Restore both text and the saved geometry, without applying Auto Fit again.
+            PdfAnnotationWriter(window.doc).update_freetext_annotation_clean_appearance_in_rect(
+                page, model, action.rect, action.text,
+                action.font_size or window.default_freetext_font_size,
+                action.color or (1, 0, 0),
+            )
+            if text_affects_anchor_data(model.text, action.text):
+                window.mark_navigation_anchors_dirty()
+            window.update_freetext_snapshot_text(action.page_index, action.xref, action.text)
+            return action.xref
         if not window.current_annotations or window.page_index != action.page_index:
             window.current_annotations = window.load_page_annotations(action.page_index)
         model = None
@@ -179,15 +215,7 @@ class AnnotationController:
         if model is None:
             raise RuntimeError("The annotation to undo was not found.")
 
-        if action.app_type == "freetext":
-            self.update_freetext_annotation_on_page(
-                action.page_index,
-                model,
-                action.text,
-                int(round(action.font_size or window.default_freetext_font_size)),
-                action.color or (1, 0, 0),
-            )
-        elif action.app_type == "highlight":
+        if action.app_type == "highlight":
             self.update_highlight_annotation_on_page(
                 action.page_index,
                 model,
@@ -331,6 +359,7 @@ class AnnotationController:
 
     def clear_scene_drag_state(self) -> None:
         window = self.window
+        self.copy_drag.reset()
         window.active_scene_drag_kind = None
         window.active_scene_drag_annotation_id = None
         window.active_scene_drag_start_pos = None
@@ -378,30 +407,25 @@ class AnnotationController:
 
     def is_text_at_scene_pos(self, scene_pos) -> bool:
         window = self.window
-        if window.doc is None:
+        if window.doc is None or scene_pos is None:
             return False
+        if getattr(window, "view_mode", "single") == "continuous":
+            page_index = self.continuous_page_index_at_scene_pos(scene_pos)
+            return page_index is not None and self.is_continuous_text_at_scene_pos(page_index, scene_pos)
         px, py = window.pdf_point_from_scene_point(scene_pos)
-        try:
-            lines = window.canvas_controller.current_page_text_lines(window.current_page())
-        except Exception:
-            return False
-        margin = 1.5
-        for chars in lines:
-            for char in chars:
-                bbox = fitz.Rect(char["bbox"])
-                if (
-                    bbox.contains(fitz.Point(px, py))
-                    or bbox.contains(fitz.Point(px + margin, py))
-                    or bbox.contains(fitz.Point(px - margin, py))
-                ):
-                    return True
-        return False
+        return self.has_text_at_pdf_point(window.page_index, px, py)
 
     def is_continuous_text_at_scene_pos(self, page_index: int, scene_pos) -> bool:
         window = self.window
-        if window.doc is None or page_index < 0 or page_index >= len(window.doc):
+        if window.doc is None or scene_pos is None or page_index < 0 or page_index >= len(window.doc):
             return False
         px, py = self.continuous_pdf_point_from_scene_point(page_index, scene_pos)
+        return self.has_text_at_pdf_point(page_index, px, py)
+
+    def has_text_at_pdf_point(self, page_index: int, px: float, py: float) -> bool:
+        window = self.window
+        if window.doc is None or page_index < 0 or page_index >= len(window.doc):
+            return False
         try:
             lines = window.canvas_controller.current_page_text_lines(window.doc[page_index])
         except Exception:
@@ -537,6 +561,7 @@ class AnnotationController:
         if self.begin_continuous_default_text_selection(scene_pos):
             return True
 
+        self.clear_text_selection()
         self.select_annotation(None)
         return True
 
@@ -670,7 +695,7 @@ class AnnotationController:
         if model is not None and drag_kind == "move":
             delta = self.clamp_continuous_move_delta(model, delta)
         self.clear_scene_drag_state()
-        window.view.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        self.update_tool_cursor()
         if model is None:
             return True
 
@@ -804,6 +829,26 @@ class AnnotationController:
         self.begin_continuous_inline_freetext_edit(model)
         return True
 
+    def toggle_selected_freetext_edit(self) -> None:
+        window = self.window
+        if window.inline_freetext_editor.is_active():
+            if window.inline_freetext_edit_annotation_id is not None:
+                window.inline_freetext_editor.accept_current()
+                window.view.setFocus()
+                window.update_actions()
+            return
+        if not self.confirm_pending_props_text():
+            return
+        # Applying a Props draft may have refreshed the model and its geometry.
+        model = window.annotation_model_map.get(window.selected_annotation_id)
+        if model is None or not model.is_supported or model.app_type != "freetext":
+            return
+        self.clear_tool_interaction()
+        if window.view_mode == "continuous":
+            self.begin_continuous_inline_freetext_edit(model)
+        else:
+            window.begin_inline_edit_for_selected_freetext()
+
     def begin_continuous_inline_freetext_edit(self, model: AnnotationModel) -> None:
         window = self.window
         rect = window.canvas_controller.continuous_scene_rect_for_pdf_rect(model.page_index, model.rect)
@@ -876,6 +921,8 @@ class AnnotationController:
             return True
         start = self.clamp_scene_pos_to_continuous_page(page_index, scene_pos)
         if window.active_tool == "freetext":
+            if self.begin_continuous_default_text_selection(scene_pos):
+                return True
             self.clear_text_selection()
             self.select_annotation(None)
             return True
@@ -884,13 +931,14 @@ class AnnotationController:
         self.update_continuous_tool_preview(start)
         return True
 
-    def begin_continuous_freetext_creation_at_scene_pos(self, scene_pos) -> bool:
+    def begin_continuous_freetext_creation_at_scene_pos(self, scene_pos, *, force_inline: bool = False) -> bool:
         window = self.window
         page_index = self.continuous_page_index_at_scene_pos(scene_pos)
         if page_index is None or window.doc is None:
             return False
+        self.clear_tool_interaction()
         start = self.clamp_scene_pos_to_continuous_page(page_index, scene_pos)
-        if window.use_popup_freetext_input:
+        if window.use_popup_freetext_input and not force_inline:
             point = self.continuous_pdf_point_from_scene_point(page_index, start)
             text, ok = QInputDialog.getMultiLineText(window, "Add FreeText", "Text:")
             if ok and text.strip():
@@ -904,6 +952,7 @@ class AnnotationController:
                     window.use_foxit_freetext,
                 )
                 window.mark_dirty()
+                self.auto_fit_created_freetext(page_index, annot.xref)
                 if text_affects_anchor_data("", text.strip()):
                     window.mark_navigation_anchors_dirty()
                 window.update_freetext_snapshot_text(page_index, annot.xref, text.strip())
@@ -914,7 +963,7 @@ class AnnotationController:
 
         height = window.default_inline_freetext_editor_height(window.default_freetext_font_size)
         width = 220.0
-        top_left = QPointF(start.x(), start.y() - height / 2)
+        top_left = self.freetext_creation_top_left(start)
         layout = window.canvas_controller.continuous_layout_for_page(page_index)
         if layout is not None:
             top_left.setX(max(layout.scene_rect.left(), min(top_left.x(), layout.scene_rect.right() - width)))
@@ -1369,6 +1418,15 @@ class AnnotationController:
             if item.pos() != delta:
                 item.setPos(delta)
 
+    def update_tool_cursor(self) -> None:
+        window = self.window
+        tool = window.active_tool
+        if tool in {"freetext", "highlight", "square", "arrow"}:
+            cursor = annotation_tool_cursor(tool)
+        else:
+            cursor = Qt.CursorShape.CrossCursor if tool is not None else Qt.CursorShape.ArrowCursor
+        window.view.viewport().setCursor(cursor)
+
     def on_scene_mouse_hover(self, scene_pos) -> None:
         window = self.window
         if window.doc is None:
@@ -1377,10 +1435,7 @@ class AnnotationController:
             window.view.viewport().setCursor(Qt.CursorShape.ArrowCursor)
             return
         if window.active_tool is not None:
-            if window.active_tool == "highlight":
-                window.view.viewport().setCursor(Qt.CursorShape.IBeamCursor)
-            else:
-                window.view.viewport().setCursor(Qt.CursorShape.CrossCursor)
+            self.update_tool_cursor()
             return
         cursor = Qt.CursorShape.IBeamCursor if self.is_text_at_scene_pos(scene_pos) else Qt.CursorShape.ArrowCursor
         window.view.viewport().setCursor(cursor)
@@ -1389,21 +1444,7 @@ class AnnotationController:
         window = self.window
         if window.doc is None or getattr(window, "view_mode", "single") != "continuous":
             return
-        if self.annotation_hit_at_scene_pos(scene_pos) is not None:
-            window.view.viewport().setCursor(Qt.CursorShape.ArrowCursor)
-            return
-        if window.active_tool == "highlight":
-            window.view.viewport().setCursor(Qt.CursorShape.IBeamCursor)
-        elif window.active_tool is not None:
-            window.view.viewport().setCursor(Qt.CursorShape.CrossCursor)
-        else:
-            page_index = self.continuous_page_index_at_scene_pos(scene_pos)
-            cursor = (
-                Qt.CursorShape.IBeamCursor
-                if page_index is not None and self.is_continuous_text_at_scene_pos(page_index, scene_pos)
-                else Qt.CursorShape.ArrowCursor
-            )
-            window.view.viewport().setCursor(cursor)
+        self.on_scene_mouse_hover(scene_pos)
 
     def update_default_text_selection(self, scene_pos) -> None:
         window = self.window
@@ -1506,12 +1547,19 @@ class AnnotationController:
         self.show_page_status()
         return True
 
-    def begin_single_freetext_creation_at_scene_pos(self, scene_pos) -> bool:
+    def freetext_creation_top_left(self, scene_pos) -> QPointF:
+        # Match the visible A's top rather than centering the editor on the click.
+        inverse, _ = self.window.view.viewportTransform().inverted()
+        offset = inverse.map(QPointF(0, annotation_cursor_top_offset("freetext"))) - inverse.map(QPointF())
+        return QPointF(scene_pos.x(), scene_pos.y() + offset.y())
+
+    def begin_single_freetext_creation_at_scene_pos(self, scene_pos, *, force_inline: bool = False) -> bool:
         window = self.window
         if window.doc is None:
             return False
+        self.clear_tool_interaction()
         start = window.clamp_scene_pos_to_page(scene_pos)
-        if window.use_popup_freetext_input:
+        if window.use_popup_freetext_input and not force_inline:
             try:
                 xref = self.create_freetext_annotation_at_point(window.pdf_point_from_scene_point(start))
                 if xref is not None:
@@ -1520,7 +1568,7 @@ class AnnotationController:
             except Exception as exc:
                 window.show_error("Add FreeText failed", exc)
             return True
-        window.begin_inline_freetext_editor_at_left_center(start)
+        window.begin_inline_freetext_editor_at_cursor_top(start)
         return True
 
     def should_text_double_click_select_word(self, scene_pos) -> bool:
@@ -1546,7 +1594,7 @@ class AnnotationController:
 
     def add_highlight_for_word_at_scene_pos(self, scene_pos) -> bool:
         window = self.window
-        if window.doc is None:
+        if window.doc is None or window.inline_freetext_editor.is_active():
             return False
         self.clear_tool_interaction()
         page_index = self.text_page_index_at_scene_pos(scene_pos)
@@ -1679,6 +1727,11 @@ class AnnotationController:
     def apply_quick_highlight_color(self, color: tuple[float, float, float], opacity: float) -> None:
         window = self.window
         opacity = max(0.0, min(1.0, float(opacity)))
+        self.set_default_highlight_color(color)
+        if window.inline_freetext_editor.is_active():
+            # Color buttons may still set the default, but editor selections
+            # (and any older page selection) must not create annotations.
+            return
         if window.doc is not None and window.text_selection_rects:
             try:
                 page_index = (
@@ -1693,6 +1746,7 @@ class AnnotationController:
                     color,
                     opacity,
                 )
+                self.record_add_undo("Add Highlight", page_index, annot.xref)
                 window.mark_dirty()
                 self.clear_text_selection()
                 if getattr(window, "view_mode", "single") == "continuous":
@@ -1724,8 +1778,6 @@ class AnnotationController:
                     window.refresh_annotation_overlay(preserve_selection=True)
                 window.show_error("Edit Highlight failed", exc)
             return
-
-        window.statusBar().showMessage("Double-click a highlight color button to set the default color.")
 
     def copy_selected_pdf_text_to_clipboard(self) -> bool:
         window = self.window
@@ -1804,9 +1856,12 @@ class AnnotationController:
         window = self.window
         if window.doc is None:
             return
+        if tool == "highlight" and window.inline_freetext_editor.is_active():
+            return
+        if tool == "highlight" and window.active_tool in {None, "freetext"} and window.text_selection_rects:
+            self.apply_quick_highlight_color(window.default_highlight_color, window.default_highlight_opacity)
+            return
         if window.active_tool == tool:
-            self.cancel_add_tool()
-            self.show_page_status()
             return
 
         self.set_active_tool(tool)
@@ -1828,18 +1883,14 @@ class AnnotationController:
         if window.reading_workspace.active is window:
             window.reading_workspace.sync_tool_actions()
 
+        self.update_tool_cursor()
         if tool is None:
-            window.view.viewport().setCursor(Qt.CursorShape.ArrowCursor)
             return
 
-        if tool == "highlight":
-            window.view.viewport().setCursor(Qt.CursorShape.IBeamCursor)
-        else:
-            window.view.viewport().setCursor(Qt.CursorShape.CrossCursor)
         if window.reading_workspace.active is not window:
             return
         if tool == "freetext":
-            window.statusBar().showMessage("Click on the page to add FreeText. Press Esc to cancel.")
+            window.statusBar().showMessage("Double-click to add FreeText. Drag text to select, then highlight. Press Esc to cancel.")
         elif tool == "highlight":
             window.statusBar().showMessage(
                 f"Highlight mode: default opacity {round(window.default_highlight_opacity * 100)}%. "
@@ -1872,6 +1923,9 @@ class AnnotationController:
         if self.annotation_hit_at_scene_pos(scene_pos) is not None:
             return False
         if window.active_tool == "freetext":
+            self.clear_scene_drag_state()
+            if self.begin_default_text_selection(scene_pos):
+                return True
             self.clear_text_selection()
             self.select_annotation(None)
             return True
@@ -1884,6 +1938,9 @@ class AnnotationController:
 
     def on_tool_mouse_move(self, scene_pos) -> bool:
         window = self.window
+        if window.active_tool == "freetext" and window.text_selection_active:
+            self.update_default_text_selection(scene_pos)
+            return True
         if window.active_tool is None or window.tool_start_scene_pos is None:
             return False
         self.update_tool_preview(window.clamp_scene_pos_to_page(scene_pos))
@@ -2008,6 +2065,7 @@ class AnnotationController:
             window.use_foxit_freetext,
         )
         window.mark_dirty()
+        self.auto_fit_created_freetext(window.page_index, annot.xref)
         if text_affects_anchor_data("", text):
             window.mark_navigation_anchors_dirty()
         window.update_freetext_snapshot_text(window.page_index, annot.xref, text)
@@ -2032,6 +2090,8 @@ class AnnotationController:
         self, start_point: tuple[float, float], end_point: tuple[float, float]
     ) -> int | None:
         window = self.window
+        if window.inline_freetext_editor.is_active():
+            return None
         page = window.current_page()
         rects = window.highlight_rects_from_text_flow(page, start_point, end_point)
         if not rects:
@@ -2060,8 +2120,38 @@ class AnnotationController:
     def add_arrow(self) -> None:
         self.begin_add_tool("arrow")
 
+    def confirm_pending_props_text(self) -> bool:
+        window = self.window
+        props = window.properties_page
+        if props is None or window.reading_workspace.active is not window:
+            return True
+        return props.confirm_pending_text()
+
+    def apply_props_text(self, text: str) -> bool:
+        window = self.window
+        model = window.annotation_model_map.get(window.selected_annotation_id)
+        props = window.properties_page
+        if (model is None or model.app_type != "freetext" or props is None
+                or props.model_key != (id(window), id(window.doc), model.page_index, model.xref)):
+            return False
+        return self.apply_property_change(
+            lambda selected: self.update_freetext_annotation_on_page(
+                selected.page_index, selected, text,
+                int(round(selected.font_size or window.default_freetext_font_size)),
+                selected.color or (1, 0, 0)),
+            self.property_status_message("Edited FreeText text"),
+        )
+
     def select_annotation(self, annotation_id: str | None, center_on: bool = False) -> None:
         window = self.window
+        props = window.properties_page
+        target = window.annotation_model_map.get(annotation_id)
+        target_key = (id(window), id(window.doc), target.page_index, target.xref) if target is not None else None
+        if (props is not None and props.model_key != target_key and not window.applying_property_change
+                and not self.confirm_pending_props_text()):
+            window.sync_scene_selection()
+            window.sync_table_selection()
+            return
         body = getattr(window, "body_text_controller", None)
         if annotation_id is not None and body is not None and body.enabled:
             return
@@ -2109,6 +2199,8 @@ class AnnotationController:
         if len(summary) > 40:
             summary = summary[:40] + "..."
         hint = "Drag to move. Use Save to persist." if window.is_draggable_model(model) else "Highlight cannot be moved."
+        if model.app_type == "freetext":
+            hint += " 按下Ctrl 拖动可以复制"
         if summary:
             window.statusBar().showMessage(f"Selected: {model.pdf_type} xref={model.xref} | {summary} | {hint}")
         else:
@@ -2134,6 +2226,9 @@ class AnnotationController:
             return
 
         model = window.current_annotations[row]
+        if model.id != window.selected_annotation_id and not self.confirm_pending_props_text():
+            window.sync_table_selection()
+            return
         if not model.is_supported:
             self.select_annotation(None)
             window.statusBar().showMessage(f"Unsupported: {model.pdf_type} xref={model.xref}")
@@ -2151,6 +2246,8 @@ class AnnotationController:
 
     def delete_selected_annotation(self) -> None:
         window = self.window
+        if not self.confirm_pending_props_text():
+            return
         if window.doc is None or window.selected_annotation_id is None:
             return
 
@@ -2232,6 +2329,8 @@ class AnnotationController:
         window = self.window
         if window.doc is None:
             raise RuntimeError("No PDF is open.")
+        if text != model.text:
+            self.record_property_undo("Edit FreeText Text", model)
         PdfAnnotationWriter(window.doc).update_freetext_annotation_clean_appearance(
             window.doc[page_index],
             model,
@@ -2240,6 +2339,7 @@ class AnnotationController:
             color,
             window.estimated_freetext_size,
         )
+        self.auto_fit_updated_freetext(page_index, model, text)
         if text_affects_anchor_data(model.text, text):
             window.mark_navigation_anchors_dirty()
         window.update_freetext_snapshot_text(page_index, model.xref, text)
@@ -2252,20 +2352,7 @@ class AnnotationController:
         font_size: int,
         color: tuple[float, float, float] = (1, 0, 0),
     ) -> None:
-        window = self.window
-        if window.doc is None:
-            raise RuntimeError("No PDF is open.")
-        PdfAnnotationWriter(window.doc).update_freetext_annotation_clean_appearance(
-            window.doc[page_index],
-            model,
-            text,
-            font_size,
-            color,
-            window.estimated_freetext_size,
-        )
-        if text_affects_anchor_data(model.text, text):
-            window.mark_navigation_anchors_dirty()
-        window.update_freetext_snapshot_text(page_index, model.xref, text)
+        self.update_freetext_annotation_on_page(page_index, model, text, font_size, color)
 
     def update_freetext_annotation_clean_appearance_in_rect_on_page(
         self,
@@ -2279,6 +2366,8 @@ class AnnotationController:
         window = self.window
         if window.doc is None:
             raise RuntimeError("No PDF is open.")
+        if text != model.text:
+            self.record_property_undo("Edit FreeText Text", model)
         PdfAnnotationWriter(window.doc).update_freetext_annotation_clean_appearance_in_rect(
             window.doc[page_index],
             model,
@@ -2287,6 +2376,7 @@ class AnnotationController:
             font_size,
             color,
         )
+        self.auto_fit_updated_freetext(page_index, model, text)
         if text_affects_anchor_data(model.text, text):
             window.mark_navigation_anchors_dirty()
         window.update_freetext_snapshot_text(page_index, model.xref, text)
@@ -2474,16 +2564,16 @@ class AnnotationController:
             return "unsupported annotation type"
         return ""
 
-    def apply_property_change(self, callback, status: str) -> None:
+    def apply_property_change(self, callback, status: str) -> bool:
         window = self.window
         if window.applying_property_change:
-            return
+            return False
         if window.doc is None or window.selected_annotation_id is None:
-            return
+            return False
 
         model = window.annotation_model_map.get(window.selected_annotation_id)
         if model is None or not model.is_supported:
-            return
+            return False
 
         try:
             window.applying_property_change = True
@@ -2494,14 +2584,60 @@ class AnnotationController:
             else:
                 window.refresh_annotation_overlay(preserve_selection=True)
             window.statusBar().showMessage(status)
+            return True
         except Exception as exc:
             if getattr(window, "view_mode", "single") == "continuous" and model is not None:
                 self.refresh_continuous_page_after_geometry_edit(model.page_index, model.xref)
             else:
                 window.refresh_annotation_overlay(preserve_selection=True)
             window.show_error("Edit annotation failed", exc)
+            return False
         finally:
             window.applying_property_change = False
+
+    def has_pdf_text_selection(self) -> bool:
+        window = self.window
+        return bool(window.doc is not None and not window.doc.is_closed
+                    and window.text_selection_rects
+                    and not window.inline_freetext_editor.is_active()
+                    and not window.body_text_controller.enabled)
+
+    def show_text_selection_context_menu(self, screen_pos) -> bool:
+        if not self.has_pdf_text_selection():
+            return False
+        window = self.window
+        document, session, mode = window.doc, window.session, window.view_mode
+        selected_page = window.text_selection_page_index
+        page_index = selected_page if mode == "continuous" and selected_page is not None else window.page_index
+        rects = tuple(tuple(rect) for rect in window.text_selection_rects)
+        menu = QMenu(window)
+        copy_action = menu.addAction("Copy\tCtrl+C")
+        highlight_action = menu.addAction("Highlight")
+        highlight_action.setEnabled(bool(
+            document.permissions & fitz.PDF_PERM_ANNOTATE
+            and not window.index_management_controller.applying
+            and not window.index_management_controller.preparing
+            and window.reindex_thread is None
+            and not window.bulk_annotation_controller.busy
+            and not window.pdf_file_controller.busy
+        ))
+        chosen = menu.exec(screen_pos)
+        if chosen is None:
+            return True
+        # A nested menu event loop can process session changes. Never apply its
+        # command to another document or to a replacement selection.
+        if (window.doc is not document or window.session is not session
+                or window.view_mode != mode or not self.has_pdf_text_selection()
+                or window.reading_workspace.active is not window
+                or window.text_selection_page_index != selected_page
+                or (mode != "continuous" and window.page_index != page_index)
+                or tuple(tuple(rect) for rect in window.text_selection_rects) != rects):
+            return True
+        if chosen == highlight_action and highlight_action.isEnabled():
+            self.apply_quick_highlight_color(window.default_highlight_color, window.default_highlight_opacity)
+        elif chosen == copy_action:
+            self.copy_selected_pdf_text_to_clipboard()
+        return True
 
     def show_annotation_context_menu(self, scene_pos, screen_pos) -> None:
         window = self.window
@@ -2516,8 +2652,13 @@ class AnnotationController:
             return
 
         self.select_annotation(annotation_id)
+        if window.selected_annotation_id != annotation_id:
+            return
         menu = QMenu(window)
         context_document = window.doc
+        copy_action = None
+        if model.app_type == "freetext":
+            copy_action = menu.addAction("Copy\tCtrl+C")
         copy_content_action = None
         if model.app_type in {"highlight", "freetext"}:
             copy_content_action = menu.addAction("Copy Content")
@@ -2530,7 +2671,10 @@ class AnnotationController:
                 references_menu = menu.addMenu("Go to Ref")
                 for reference in references:
                     reference_actions[references_menu.addAction(reference)] = reference
-            auto_fit_action = menu.addAction("Auto Fit")
+            auto_fit_action = window.action_registry["freetext_auto_fit"]
+            menu.addAction(auto_fit_action)
+            auto_fit_one_line_action = window.action_registry["freetext_auto_fit_one_line"]
+            menu.addAction(auto_fit_one_line_action)
             self.add_context_freetext_font_size_menu(menu, model, property_actions)
             if is_anchor_text(model.text):
                 serial_action = menu.addAction("Remove Serial Number")
@@ -2539,6 +2683,7 @@ class AnnotationController:
         else:
             serial_action = None
             auto_fit_action = None
+            auto_fit_one_line_action = None
         if model.app_type in {"square", "arrow"}:
             self.add_context_color_menu(menu, ANNOTATION_COLORS, property_actions)
             self.add_context_line_width_menu(menu, model, property_actions)
@@ -2547,6 +2692,10 @@ class AnnotationController:
         delete_action = menu.addAction("Delete")
         selected_action = menu.exec(screen_pos)
         if selected_action is None:
+            return
+        if copy_action is not None and selected_action == copy_action:
+            if window.doc is context_document and window.selected_annotation_id == annotation_id:
+                self.copy_drag.copy_to_clipboard()
             return
         if copy_content_action is not None and selected_action == copy_content_action:
             self.copy_annotation_content_to_clipboard(model, context_document)
@@ -2557,8 +2706,9 @@ class AnnotationController:
         if selected_action in property_actions:
             property_actions[selected_action]()
             return
-        if auto_fit_action is not None and selected_action == auto_fit_action:
-            self.auto_fit_selected_freetext()
+        if ((auto_fit_action is not None and selected_action == auto_fit_action)
+                or (auto_fit_one_line_action is not None and selected_action == auto_fit_one_line_action)):
+            # The shared QAction already invoked the registered command.
             return
         if serial_action is not None and selected_action == serial_action:
             if model.app_type == "freetext" and is_anchor_text(model.text):
@@ -2660,19 +2810,62 @@ class AnnotationController:
         self.record_property_undo("Edit FreeText Font Size", model)
         self.on_freetext_property_change(model.text, font_size, model.color or (1, 0, 0))
 
-    def auto_fit_selected_freetext(self) -> None:
+    def fit_freetext_model(self, model: AnnotationModel, source_document=None, *, allow_left_expansion=False) -> None:
+        window = self.window
+        PdfAnnotationWriter(window.doc).auto_fit_freetext_annotation(
+            window.doc[model.page_index],
+            model,
+            window.default_freetext_font_size,
+            display_size=lambda text, size, available, width: measure_freetext_autofit(
+                text, size, window.zoom, available, width, source_document=source_document
+            ),
+            allow_left_expansion=allow_left_expansion,
+        )
+
+    def fit_freetext_by_xref(self, page_index: int, xref: int) -> None:
+        window = self.window
+        page = window.doc[page_index]
+        annot = window.annotation_repo.find_page_annotation_by_xref(page, xref)
+        if annot is None:
+            raise RuntimeError("The FreeText annotation was not found.")
+        self.fit_freetext_model(window.annotation_repo.annotation_to_model(page_index, annot))
+
+    def auto_fit_updated_freetext(self, page_index: int, model: AnnotationModel, text: str) -> None:
+        if text == model.text:
+            return
+        try:
+            # Reload the model so layout uses the committed text and font size.
+            self.fit_freetext_by_xref(page_index, model.xref)
+        except Exception as exc:
+            self.window.log_debug(f"Edited FreeText Auto Fit failed: page={page_index + 1} xref={model.xref}: {exc}")
+            self.window.show_error("FreeText updated, but Auto Fit failed", exc)
+
+    def auto_fit_created_freetext(self, page_index: int, xref: int) -> None:
+        """Fit before the first overlay refresh, as part of the add operation."""
+        window = self.window
+        try:
+            self.fit_freetext_by_xref(page_index, xref)
+        except Exception as exc:
+            # Keep the created annotation and let its caller finish dirty/undo bookkeeping.
+            window.log_debug(f"New FreeText Auto Fit failed: page={page_index + 1} xref={xref}: {exc}")
+            window.show_error("FreeText created, but Auto Fit failed", exc)
+
+    def auto_fit_selected_freetext(self, *, allow_left_expansion=False) -> None:
         window = self.window
         model = window.annotation_model_map.get(window.selected_annotation_id) if window.selected_annotation_id else None
         if window.doc is None or model is None or model.app_type != "freetext":
             return
         try:
-            self.record_geometry_undo("Auto Fit FreeText", model)
-            page = window.doc[model.page_index if getattr(window, "view_mode", "single") == "continuous" else window.page_index]
-            PdfAnnotationWriter(window.doc).auto_fit_freetext_annotation(
-                page,
-                model,
-                window.default_freetext_font_size,
+            label = "Auto Fit into one line" if allow_left_expansion else "Auto Fit FreeText"
+            self.record_geometry_undo(label, model)
+            if getattr(window, "view_mode", "single") == "continuous":
+                items = self.continuous_annotation_items_for_model(model)
+            else:
+                items = window.annotation_item_map.get(model.id, [])
+            source_document = next(
+                (item.document() for item in items if isinstance(item, QGraphicsTextItem)), None
             )
+            self.fit_freetext_model(model, source_document, allow_left_expansion=allow_left_expansion)
             window.mark_dirty()
             if getattr(window, "view_mode", "single") == "continuous":
                 self.refresh_continuous_page_after_geometry_edit(model.page_index, model.xref)

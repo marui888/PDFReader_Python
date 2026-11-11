@@ -13,6 +13,7 @@ class SharedDocument:
     is_dirty: bool = False
     undo_action: object | None = None
     freetext_snapshot: object | None = None
+    all_annotations_state: object | None = None
 
 
 @dataclass(eq=False)

@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 from app.services.pdf_audit import format_quick_audit_report, quick_audit_current_page_annotations
 from app.services.pdf_text_extract import highlight_selected_text
 from app.widgets.annotation_list import AnnotationListWidget
+from app.widgets.all_annotations import AllAnnotationsWidget
+from app.widgets.syntax_analysis import TextAnalysisWidget
 from app.widgets.annotation_properties import AnnotationPropertiesWidget
 from app.widgets.annotation_search import AnnotationSearchWidget
 from app.widgets.freetext_batch import FreeTextBatchWidget
@@ -73,6 +75,7 @@ def show_current_page_annotations(window) -> None:
             window.go_to_anchor_reference_by_name,
             window.add_serial_number_to_selected_freetext,
             window.remove_serial_number_from_selected_freetext,
+            on_text_apply=lambda text: window.reading_workspace.active.annotation_controller.apply_props_text(text),
         )
         window.batch_freetext_widget = FreeTextBatchWidget(window)
         window.batch_freetext_widget.search_requested.connect(window.find_batch_freetext)
@@ -91,10 +94,14 @@ def show_current_page_annotations(window) -> None:
         window.annotations_tabs.addTab(annotation_list_page, "Anno")
         window.annotations_tabs.addTab(window.properties_page, "Props")
         window.annotations_tabs.addTab(window.batch_freetext_widget, "FreeText")
+        window.all_annotations_widget = AllAnnotationsWidget(window)
+        window.annotations_tabs.addTab(window.all_annotations_widget, "All Annotations")
+        window.all_annotations_controller.bind(window.all_annotations_widget)
         window.annotations_tabs.setCurrentWidget(window.properties_page)
         window.annotations_tabs.setTabToolTip(0, "Annotation List")
         window.annotations_tabs.setTabToolTip(1, "Properties")
         window.annotations_tabs.setTabToolTip(2, "Batch FreeText")
+        window.annotations_tabs.setTabToolTip(3, "All annotations in the active PDF; click Load All to read")
         window.annotations_dock.setWidget(window.annotations_tabs)
         window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, window.annotations_dock)
         window.resizeDocks([window.annotations_dock], [220], Qt.Orientation.Horizontal)
@@ -105,11 +112,39 @@ def show_current_page_annotations(window) -> None:
     refresh_properties_panel(window)
 
 
+def show_text_analysis(window) -> None:
+    if window.text_analysis_dock is None:
+        dock = window.text_analysis_dock = QDockWidget("Text Search and Analysis", window)
+        dock.setObjectName("text_search_and_analysis_dock")
+        dock.setMinimumWidth(40)
+        dock.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable
+                         | QDockWidget.DockWidgetFeature.DockWidgetMovable
+                         | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+        panel = window.text_analysis_widget = TextAnalysisWidget(window)
+        dock.setWidget(panel)
+        window.text_search_widget = panel.text
+        window.text_search_controller.bind(window.text_search_widget)
+        window.syntax_analysis_controller.bind(panel)
+        dock.visibilityChanged.connect(window.show_text_analysis_action.setChecked)
+        dock.visibilityChanged.connect(window.syntax_analysis_controller.dock_visibility_changed)
+        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+        if window.annotations_dock is not None and not window.annotations_dock.isFloating():
+            window.tabifyDockWidget(window.annotations_dock, dock)
+        panel.apply_ui_contrast(window.ui_contrast)
+    window.show_dock(window.text_analysis_dock)
+
+
 def refresh_properties_panel(window) -> None:
     if window.properties_page is None:
         return
 
     model = window.annotation_model_map.get(window.selected_annotation_id) if window.selected_annotation_id else None
+    model_key = (id(window.reading_workspace.active), id(window.doc), model.page_index, model.xref) if model else None
+    if (window.properties_page.has_pending_text() and window.properties_page.model_key != model_key
+            and (window.applying_property_change or window.updating_scene_selection)):
+        # Rendering temporarily clears the scene selection before restoring it.
+        return
     highlight_text = ""
     highlight_text_message = ""
     if model is not None and model.app_type == "highlight":
@@ -134,12 +169,20 @@ def refresh_properties_panel(window) -> None:
         default_freetext_font_size=window.default_freetext_font_size,
         highlight_text=highlight_text,
         highlight_text_message=highlight_text_message,
+        model_key=model_key,
     )
+    window.all_annotations_controller.sync_selection()
 
 
 def refresh_annotations_table(window) -> None:
     window.annotation_controller.refresh_annotations_table()
     refresh_quick_audit(window)
+    if hasattr(window, "all_annotations_controller"):
+        window.all_annotations_controller.refresh_context()
+    if hasattr(window, "text_search_controller"):
+        window.text_search_controller.refresh_context()
+    if hasattr(window, "syntax_analysis_controller"):
+        window.syntax_analysis_controller.refresh_context()
 
 
 def refresh_quick_audit(window) -> None:
@@ -163,6 +206,11 @@ def show_debug_log(window) -> None:
         )
         window.debug_log_text = QPlainTextEdit()
         window.debug_log_text.setReadOnly(True)
+        window.debug_log_text.setPlaceholderText("Debug log is empty.")
+        window.debug_log_text.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        window.debug_log_text.customContextMenuRequested.connect(
+            lambda pos: show_debug_log_context_menu(window, pos)
+        )
         window.debug_log_dock.setWidget(window.debug_log_text)
         window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, window.debug_log_dock)
 
@@ -170,10 +218,24 @@ def show_debug_log(window) -> None:
     window.show_dock(window.debug_log_dock)
 
 
+def show_debug_log_context_menu(window, pos) -> None:
+    editor = window.debug_log_text
+    menu = editor.createStandardContextMenu()
+    menu.addSeparator()
+    clear_action = menu.addAction("Clear")
+    clear_action.setEnabled(bool(window.debug_log))
+    try:
+        if menu.exec(editor.viewport().mapToGlobal(pos)) == clear_action:
+            window.debug_log.clear()
+            refresh_debug_log(window)
+    finally:
+        menu.deleteLater()
+
+
 def refresh_debug_log(window) -> None:
     if window.debug_log_text is None:
         return
-    text = "\n".join(window.debug_log) if window.debug_log else "Debug log is empty."
+    text = "\n".join(window.debug_log)
     window.debug_log_text.setPlainText(text)
     scrollbar = window.debug_log_text.verticalScrollBar()
     scrollbar.setValue(scrollbar.maximum())
@@ -294,6 +356,9 @@ def show_navigation(window) -> None:
             lambda path: window.open_recent_pdf(Path(path))
         )
         window.navigation_widget.files_widget.file_context_requested.connect(window.pdf_file_controller.show_context_menu)
+        window.navigation_widget.files_widget.directory_context_requested.connect(
+            window.pdf_file_controller.show_directory_context_menu
+        )
         window.navigation_widget.bookmark_activated.connect(window.go_to_bookmark)
         window.navigation_widget.anchor_activated.connect(window.go_to_anchor)
         window.navigation_widget.anchor_insert_requested.connect(window.insert_anchor_reference)

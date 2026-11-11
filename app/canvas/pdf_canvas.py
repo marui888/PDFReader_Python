@@ -88,12 +88,21 @@ class PdfCanvasView(QGraphicsView):
         if event.button() == Qt.MouseButton.MiddleButton and self.middle_pan_active:
             self.middle_pan_active = False
             self.middle_pan_last_pos = None
-            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            if self.owner is not None and not self.owner.body_text_controller.enabled:
+                self.owner.annotation_controller.update_tool_cursor()
+            else:
+                self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
             event.accept()
             return
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self.owner is not None and self.owner.annotation_controller.copy_drag.clipboard_key(event):
+            event.accept()
+            return
+        if self.owner is not None and self.owner.annotation_controller.copy_drag.key(event, True):
+            event.accept()
+            return
         if self.owner is not None:
             if event.modifiers() & Qt.KeyboardModifier.AltModifier:
                 if event.key() == Qt.Key.Key_Left:
@@ -138,6 +147,12 @@ class PdfCanvasView(QGraphicsView):
                 return
             self.reset_boundary_turn_state()
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        if self.owner is not None and self.owner.annotation_controller.copy_drag.key(event, False):
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
 
     def handle_boundary_turn_intent(self, delta_y: int) -> bool:
         if delta_y == 0:
@@ -190,11 +205,28 @@ class AnnotationScene(QGraphicsScene):
         self.owner = owner
 
     def mousePressEvent(self, event) -> None:
+        if (event.button() == Qt.MouseButton.RightButton
+                and self.owner.annotation_controller.has_pdf_text_selection()):
+            # Let contextMenuEvent act on the existing text selection, without
+            # allowing QGraphicsScene to select an annotation underneath it.
+            event.accept()
+            return
+        if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+            controller = self.owner.annotation_controller
+            hit = controller.annotation_hit_at_scene_pos(event.scenePos())
+            if ((hit is None or hit[0] != self.owner.selected_annotation_id)
+                    and not controller.confirm_pending_props_text()):
+                event.accept()
+                return
         body = self.owner.body_text_controller
         body.validate_context()
         if body.enabled:
             if event.button() == Qt.MouseButton.LeftButton:
-                body.select_at(event.scenePos())
+                body.mouse_press(event.scenePos(), event.modifiers())
+            event.accept()
+            return
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self.owner.annotation_controller.copy_drag.begin(event.scenePos(), event.modifiers())):
             event.accept()
             return
         if getattr(self.owner, "view_mode", "single") == "continuous":
@@ -210,7 +242,12 @@ class AnnotationScene(QGraphicsScene):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self.owner.annotation_controller.copy_drag.move(event.scenePos(), event.modifiers()):
+            event.accept()
+            return
         if self.owner.body_text_controller.enabled:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                self.owner.body_text_controller.mouse_move(event.scenePos())
             event.accept()
             return
         if getattr(self.owner, "view_mode", "single") == "continuous":
@@ -231,7 +268,17 @@ class AnnotationScene(QGraphicsScene):
             self.owner.on_scene_mouse_hover(event.scenePos())
 
     def mouseReleaseEvent(self, event) -> None:
+        if (event.button() == Qt.MouseButton.RightButton
+                and self.owner.annotation_controller.has_pdf_text_selection()):
+            event.accept()
+            return
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self.owner.annotation_controller.copy_drag.finish(event.scenePos(), event.modifiers())):
+            event.accept()
+            return
         if self.owner.body_text_controller.enabled:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.owner.body_text_controller.mouse_release(event.scenePos())
             event.accept()
             return
         if getattr(self.owner, "view_mode", "single") == "continuous":
@@ -248,7 +295,12 @@ class AnnotationScene(QGraphicsScene):
             self.owner.on_scene_mouse_release(event.scenePos())
 
     def mouseDoubleClickEvent(self, event) -> None:
+        if not self.owner.annotation_controller.confirm_pending_props_text():
+            event.accept()
+            return
         if self.owner.body_text_controller.enabled:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.owner.body_text_controller.select_at(event.scenePos(), event.modifiers())
             event.accept()
             return
         if getattr(self.owner, "view_mode", "single") == "continuous":
@@ -281,6 +333,9 @@ class AnnotationScene(QGraphicsScene):
         body.validate_context()
         if body.enabled:
             body.context_menu(event.scenePos(), event.screenPos())
+            event.accept()
+            return
+        if self.owner.annotation_controller.show_text_selection_context_menu(event.screenPos()):
             event.accept()
             return
         if getattr(self.owner, "view_mode", "single") == "continuous":

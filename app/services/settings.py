@@ -5,6 +5,8 @@ from pathlib import Path
 from app.services.shortcuts import merged_shortcuts
 from app.services.ui_contrast import clamp_contrast
 from app.services.search_term_history import normalize_search_terms
+from app.services.segmented_shortcuts import clamp_segmented_wait, normalize_segmented_keys
+from app.services.global_hotkey import DEFAULT_ACTIVATE_SHORTCUT
 
 
 @dataclass
@@ -21,6 +23,7 @@ class AppSettings:
     quick_audit_detailed: bool = False
     qpdf_bin_dir: str = r"D:\tools\qpdf-12.3.2-msvc64\bin"
     save_incremental_safety_default: bool = True
+    confirm_before_save_incrementally: bool = False
     anchor_page_basis: str = "physical"
     search_page_size: int = 500
     page_jump_step: int = 5
@@ -32,6 +35,9 @@ class AppSettings:
     recent_index_sources: list[dict] = field(default_factory=list)
     recent_search_terms: list[str] = field(default_factory=list)
     shortcuts: dict[str, str] = field(default_factory=lambda: merged_shortcuts({}))
+    segmented_shortcut_keys: dict[str, str] = field(default_factory=lambda: normalize_segmented_keys({}))
+    segmented_shortcut_wait_sec: float = 2.0
+    global_activate_shortcut: str = DEFAULT_ACTIVATE_SHORTCUT
 
 
 def settings_path(base_file: str | Path) -> Path:
@@ -63,6 +69,9 @@ def load_settings(path: Path, max_recent_files: int = 10) -> AppSettings:
     settings.save_incremental_safety_default = bool(
         data.get("save_incremental_safety_default", settings.save_incremental_safety_default)
     )
+    settings.confirm_before_save_incrementally = bool(
+        data.get("confirm_before_save_incrementally", settings.confirm_before_save_incrementally)
+    )
     anchor_page_basis = str(data.get("anchor_page_basis", settings.anchor_page_basis))
     if anchor_page_basis in {"physical", "book"}:
         settings.anchor_page_basis = anchor_page_basis
@@ -85,6 +94,10 @@ def load_settings(path: Path, max_recent_files: int = 10) -> AppSettings:
         max_recent_files,
     )
     settings.shortcuts = merged_shortcuts(data.get("shortcuts", {}))
+    global_shortcut = data.get("global_activate_shortcut", DEFAULT_ACTIVATE_SHORTCUT)
+    settings.global_activate_shortcut = global_shortcut if isinstance(global_shortcut, str) else DEFAULT_ACTIVATE_SHORTCUT
+    settings.segmented_shortcut_keys = normalize_segmented_keys(data.get("segmented_shortcut_keys", {}))
+    settings.segmented_shortcut_wait_sec = clamp_segmented_wait(data.get("segmented_shortcut_wait_sec", 2))
 
     color = data.get("default_highlight_color")
     if isinstance(color, list) and len(color) >= 3:
@@ -133,11 +146,15 @@ def save_settings(path: Path, settings: AppSettings) -> None:
         "recent_index_sources": settings.recent_index_sources,
         "recent_search_terms": normalize_search_terms(settings.recent_search_terms),
         "save_incremental_safety_default": settings.save_incremental_safety_default,
+        "confirm_before_save_incrementally": settings.confirm_before_save_incrementally,
         "anchor_page_basis": settings.anchor_page_basis,
         "search_page_size": settings.search_page_size,
         "page_jump_step": settings.page_jump_step,
         "ui_contrast": settings.ui_contrast,
         "shortcuts": dict(settings.shortcuts),
+        "global_activate_shortcut": settings.global_activate_shortcut,
+        "segmented_shortcut_keys": normalize_segmented_keys(settings.segmented_shortcut_keys),
+        "segmented_shortcut_wait_sec": clamp_segmented_wait(settings.segmented_shortcut_wait_sec),
         "use_foxit_freetext": settings.use_foxit_freetext,
         "use_graphics_freetext_editor": settings.use_graphics_freetext_editor,
         "use_popup_freetext_input": settings.use_popup_freetext_input,

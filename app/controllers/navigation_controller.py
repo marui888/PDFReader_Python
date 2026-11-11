@@ -44,6 +44,7 @@ class NavigationController:
                 and getattr(window, "navigation_anchor_manual_refresh_doc_id", None) == doc_id
             )
             if manual_refresh_required and anchor_data is None:
+                window.navigation_anchor_dirty = True
                 window.navigation_widget.clear_anchors()
                 window.navigation_widget.set_anchor_dirty(True)
                 window.navigation_widget.set_anchor_insert_enabled(self.can_insert_anchor_reference())
@@ -57,6 +58,9 @@ class NavigationController:
                 window.navigation_anchor_dirty = False
                 window.navigation_anchor_manual_refresh_required = False
                 window.navigation_anchor_manual_refresh_doc_id = None
+            # A cached list is stale only after a real anchor/reference edit in
+            # this document. Render/save invalidation alone is not a user edit.
+            window.navigation_anchor_dirty = manual_refresh_required
             if window.navigation_anchor_doc_id != doc_id:
                 window.navigation_widget.set_anchors(anchor_data.anchors, anchor_data.references_by_anchor)
                 window.navigation_anchor_doc_id = doc_id
@@ -97,6 +101,8 @@ class NavigationController:
         target_index = max(0, min(int(page_index), len(window.doc) - 1))
         if target_index == window.page_index:
             return
+        if not window.annotation_controller.confirm_pending_props_text():
+            return
         window.record_view_location_before_navigation()
         window.page_index = target_index
         window.annotation_controller.clear_tool_interaction()
@@ -116,6 +122,8 @@ class NavigationController:
     def go_to_anchor(self, page_index: int, xref: int) -> None:
         window = self.window
         if window.doc is None:
+            return
+        if not window.annotation_controller.confirm_pending_props_text():
             return
         target_index = max(0, min(int(page_index), len(window.doc) - 1))
         window.record_view_location_before_navigation()

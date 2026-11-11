@@ -8,6 +8,12 @@ from math import ceil
 import pymupdf as fitz
 
 from app.models.annotation_model import AnnotationModel
+from app.services.all_annotations_data import note_annotation_page
+
+
+def freetext_height_for_lines(line_count: int, font_size: float) -> float:
+    """Use the same compact height for manual resizing and Auto Fit."""
+    return max(12.0, ceil(max(1, line_count) * (font_size * 1.15 + 2.0)))
 
 
 class PdfAnnotationWriter:
@@ -36,6 +42,7 @@ class PdfAnnotationWriter:
 
     def touch_mod_date(self, annot: fitz.Annot, value: str | None = None) -> None:
         self.set_pdf_date_key(annot.xref, "M", value or self.pdf_date_now())
+        note_annotation_page(self.doc, annot.parent.number)
 
     def initialize_annotation_dates(self, annot: fitz.Annot) -> None:
         now = self.pdf_date_now()
@@ -156,6 +163,7 @@ class PdfAnnotationWriter:
         if annot is None:
             raise RuntimeError("The selected annotation was not found on this page.")
         page.delete_annot(annot)
+        note_annotation_page(self.doc, page.number)
 
     def resize_rect_annotation(
         self,
@@ -233,7 +241,7 @@ class PdfAnnotationWriter:
         line_count = 0
         for paragraph in text.split("\n"):
             line_count += max(1, self.estimated_wrapped_freetext_line_count(paragraph, usable_width, font_size))
-        return max(12.0, ceil(line_count * (font_size * 1.15 + 2.0)))
+        return freetext_height_for_lines(line_count, font_size)
 
     def estimated_freetext_width(self, text: str, font_size: float) -> float:
         longest_line = max(text.splitlines() or [text], key=len)
@@ -247,15 +255,73 @@ class PdfAnnotationWriter:
         page: fitz.Page,
         model: AnnotationModel,
         default_freetext_font_size: int,
+        *,
+        display_size: Callable[[str, float, float, float], tuple[float, float]] | None = None,
+        allow_left_expansion: bool = False,
     ) -> None:
         annot = self.find_page_annotation_by_xref(page, model.xref)
         if annot is None:
             raise RuntimeError("The selected annotation was not found on this page.")
         font_size = model.font_size or default_freetext_font_size
-        width = min(max(20.0, model.rect.width), self.estimated_freetext_width(model.text or "", font_size))
-        height = self.estimated_freetext_height_for_width(model.text or "", font_size, width)
-        rect = fitz.Rect(model.rect.x0, model.rect.y0, model.rect.x0 + width, model.rect.y0 + height)
-        self.set_freetext_rect(annot, model, rect, default_freetext_font_size)
+        page_rect = page.rect * page.derotation_matrix
+        available_width = page_rect.width if allow_left_expansion else page_rect.x1 - model.rect.x0
+        if available_width <= 0:
+            raise ValueError("No room remains to the right of this FreeText. Move it inside the page first.")
+        width, height = self.autofit_freetext_size(model.text or "", font_size, available_width)
+        if display_size is not None:
+            display_width, display_height = display_size(model.text or "", font_size, available_width, width)
+            width, height = self.autofit_freetext_size(
+                model.text or "", font_size, available_width, minimum_width=display_width
+            )
+            height = max(height, ceil(display_height))
+        left = model.rect.x0
+        if allow_left_expansion:
+            # Keep the original left edge while it fits. Once the right edge
+            # reaches the page boundary, use the room to the left as needed.
+            left = max(page_rect.x0, min(left, page_rect.x1 - width))
+        rect = fitz.Rect(left, model.rect.y0, left + width, model.rect.y0 + height)
+        annot.set_rect(rect)
+        self.normalize_freetext_annotation_clean_appearance(annot, font_size, model.color or (1, 0, 0))
+        self.touch_mod_date(annot)
+
+    def autofit_freetext_size(
+        self, text: str, font_size: float, available_width: float, *, minimum_width: float = 0.0
+    ) -> tuple[float, float]:
+        # Auto Fit may widen the box; ordinary manual resizing keeps its existing
+        # sizing rules. Match the Helvetica appearance generated below, including
+        # fallback glyph widths for Chinese, instead of guessing from char count.
+        font = fitz.Font("helv")
+        paragraphs = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        padding = max(4.0, font_size * 0.5)
+        natural_width = max(font.text_length(line, fontsize=font_size) for line in paragraphs)
+        width = min(available_width, max(20.0, minimum_width, ceil(natural_width + padding)))
+        usable_width = max(1.0, width - padding)
+        line_count = 0
+        for paragraph in paragraphs:
+            line_count += 1
+            used_width = 0.0
+            for token in re.findall(r"\s+|\S+", paragraph):
+                advances = font.char_lengths(token, fontsize=font_size)
+                token_width = sum(advances)
+                if token.isspace():
+                    if used_width:
+                        used_width += token_width
+                    continue
+                if token_width <= usable_width:
+                    if used_width and used_width + token_width > usable_width:
+                        line_count += 1
+                        used_width = 0.0
+                    used_width += token_width
+                    continue
+                # A long word / Chinese paragraph also needs character wrapping
+                # once the page's right boundary limits the available width.
+                for advance in advances:
+                    if used_width and used_width + advance > usable_width:
+                        line_count += 1
+                        used_width = 0.0
+                    used_width += advance
+        height = freetext_height_for_lines(line_count, font_size)
+        return width, float(height)
 
     def estimated_wrapped_freetext_line_count(self, text: str, usable_width: float, font_size: float) -> int:
         if not text:

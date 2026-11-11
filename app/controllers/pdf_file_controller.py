@@ -27,24 +27,72 @@ class PdfFileController(QObject):
         listing.setCurrentItem(item)
         path = Path(item.data(Qt.ItemDataRole.UserRole))
         menu = QMenu(self.window)
-        copy = menu.addAction("Copy Filename")
-        folder = menu.addAction("Open Folder")
-        rename = menu.addAction("Rename")
-        move = menu.addAction("MoveTo")
+        self.add_file_actions(menu, path)
+        menu.exec(listing.viewport().mapToGlobal(pos))
+
+    def add_file_actions(self, menu, path):
+        path = Path(path)
         blocked = self.operations_blocked()
-        rename.setEnabled(path.is_file() and not blocked)
-        move.setEnabled(path.is_file() and not blocked)
-        action = menu.exec(listing.viewport().mapToGlobal(pos))
-        if action == copy:
+        for name in ("Copy Filename", "Open Folder", "Rename", "MoveTo"):
+            action = menu.addAction(name)
+            action.setEnabled(not self.busy and
+                              (name not in ("Rename", "MoveTo") or (path.is_file() and not blocked)))
+            action.triggered.connect(
+                lambda checked=False, operation=name, target=path: self.run_file_action(operation, target)
+            )
+
+    @Slot(object, object)
+    def show_directory_context_menu(self, listing, pos):
+        item = listing.itemAt(pos)
+        if item is None:
+            return
+        listing.setCurrentItem(item)
+        path = Path(item.data(Qt.ItemDataRole.UserRole))
+        menu = QMenu(self.window)
+        for name in ("Copy Foldername", "Open", "Remove"):
+            action = menu.addAction(name)
+            action.triggered.connect(
+                lambda checked=False, operation=name, target=path: self.run_directory_action(operation, target)
+            )
+        menu.exec(listing.viewport().mapToGlobal(pos))
+
+    def run_directory_action(self, operation, path):
+        path = Path(path)
+        if operation == "Copy Foldername":
+            QApplication.clipboard().setText(path.name or str(path))
+        elif operation == "Open":
+            try:
+                if not path.is_dir():
+                    raise FileNotFoundError(f"Directory not found:\n{path}")
+                subprocess.Popen(["explorer.exe", str(path.resolve())])
+            except OSError as exc:
+                QMessageBox.warning(self.window, "Open Folder", str(exc))
+        elif operation == "Remove":
+            window = self.window
+            key = window.reading_workspace.path_key(path)
+            window.recent_directories = [
+                item for item in window.recent_directories
+                if window.reading_workspace.path_key(item) != key
+            ]
+            window.save_app_settings()
+            window.refresh_recent_files_menu()
+
+    def run_file_action(self, operation, path):
+        if self.busy or (operation in ("Rename", "MoveTo") and self.operations_blocked()):
+            return
+        if (operation in ("Rename", "MoveTo") and not
+                self.window.reading_workspace.active.annotation_controller.confirm_pending_props_text()):
+            return
+        if operation == "Copy Filename":
             QApplication.clipboard().setText(path.name)
-        elif action == folder:
+        elif operation == "Open Folder":
             try:
                 subprocess.Popen(["explorer.exe", "/select,", str(path.resolve())])
             except OSError as exc:
                 QMessageBox.warning(self.window, "Open Folder", str(exc))
-        elif action == rename:
+        elif operation == "Rename":
             self.choose_rename(path)
-        elif action == move:
+        elif operation == "MoveTo":
             self.choose_move(path)
 
     def operations_blocked(self):
@@ -66,7 +114,7 @@ class PdfFileController(QObject):
                 continue
             answer = QMessageBox.question(dialog, "Confirm Rename", f"原文件名：\n{path.name}\n\n新文件名：\n{target.name}",
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                          QMessageBox.StandardButton.No)
+                                          QMessageBox.StandardButton.Yes)
             if answer == QMessageBox.StandardButton.Yes:
                 self.change_path(path, target, "Rename")
                 return
@@ -129,6 +177,15 @@ class PdfFileController(QObject):
         if self.operations_blocked():
             return
         source, target = source.resolve(), target.resolve()
+        all_annotations = window.all_annotations_controller
+        if all_annotations.job_owner is not None and all_annotations.job_owner.path.resolve() == source:
+            all_annotations.before_save(all_annotations.job_owner)
+        text_search = window.text_search_controller
+        if text_search.job_owner is not None and text_search.job_owner.path.resolve() == source:
+            text_search.before_save(text_search.job_owner)
+        syntax = window.syntax_analysis_controller
+        if syntax.job_owner is not None and syntax.job_owner.path.resolve() == source:
+            syntax.before_save(syntax.job_owner)
         try:
             check_relocation(source, target)
         except Exception as exc:
@@ -234,4 +291,9 @@ class PdfFileController(QObject):
         if error or restore_errors:
             QMessageBox.warning(window, operation, "\n".join(([error] if error else []) + restore_errors))
         if succeeded:
-            QMessageBox.information(window, operation, f"已完成：\n{target}\n\n如该文件已建立索引，请在 Index Management 调整来源并更新索引。")
+            window.log_debug(f"{operation} completed: source={source} -> target={target}")
+            window.statusBar().showMessage(
+                f"{operation} 已完成：{target}。如已建立索引，请在 Index Management 调整来源并更新索引。", 10000
+            )
+            if operation != "Rename" or window.confirm_before_save_incrementally:
+                QMessageBox.information(window, operation, f"已完成：\n{target}\n\n如该文件已建立索引，请在 Index Management 调整来源并更新索引。")

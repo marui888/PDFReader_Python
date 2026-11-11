@@ -4,10 +4,16 @@ import re
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup
-from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QMenu, QSpinBox, QToolBar, QToolButton, QWidget
+from PySide6.QtWidgets import (
+    QComboBox, QLabel, QLineEdit, QMenu, QSpinBox, QStyle, QStyleOptionToolButton,
+    QToolBar, QToolButton, QWidget,
+)
 
 from app.models.annotation_model import QUICK_HIGHLIGHT_COLORS
 from app.services.icons import toolbar_icon
+from app.services.action_registry import create_registered_actions, update_registered_action_states
+from app.services.shortcuts import set_highlight_color_tooltip
+from app.main_window.docks import show_text_analysis
 
 
 def color_tuple_near(left: tuple[float, float, float], right: tuple[float, float, float]) -> bool:
@@ -22,16 +28,22 @@ def set_quick_highlight_button_style(
 ) -> None:
     red, green, blue = (max(0, min(255, int(round(channel * 255)))) for channel in color)
     alpha = max(0, min(255, int(round(opacity_percent / 100 * 255))))
-    border_width = 3 if is_default else 1
-    border_color = "#111111" if is_default else "#505050"
+    button.setText("✓" if is_default else "")
+    name = next((name for name, value in QUICK_HIGHLIGHT_COLORS.items() if color_tuple_near(color, value)), "Highlight")
+    set_highlight_color_tooltip(button, name, button.property("highlight_shortcut") or "", is_default)
     button.setStyleSheet(
         "QToolButton {"
         f"background-color: rgba({red}, {green}, {blue}, {alpha});"
-        f"border: {border_width}px solid {border_color};"
+        "border: 1px solid #b0b0b0;"
+        "color: #000000;"
         "padding: 0px;"
         "margin-right: 2px;"
         "}"
     )
+    font = button.font()
+    font.setPointSizeF(10.5)
+    font.setBold(True)
+    button.setFont(font)
 
 
 def refresh_quick_highlight_button_styles(window) -> None:
@@ -100,10 +112,18 @@ def create_actions(window) -> None:
     window.open_action = QAction("Open", window)
     window.open_action.triggered.connect(window.open_pdf)
 
+    window.load_same_directory_action = QAction("加载同目录文件", window)
+    window.load_same_directory_action.setToolTip("将当前 PDF 所在目录的 PDF 文件加载到 Navigation 的 Files 列表。")
+    window.load_same_directory_action.setEnabled(False)
+    window.load_same_directory_action.triggered.connect(
+        lambda checked=False: window.reading_workspace.active.document_controller.load_same_directory_files()
+    )
+
     window.close_action = QAction("Close", window)
     window.close_action.triggered.connect(window.close_pdf)
 
-    window.save_action = QAction("Save", window)
+    window.save_action = QAction("Save Fully Rewrite", window)
+    window.save_action.setToolTip("完整重写保存当前 PDF，保存完成后关闭并重新打开。")
     window.save_action.setEnabled(False)
     window.save_action.triggered.connect(lambda checked=False: window.save())
 
@@ -126,6 +146,7 @@ def create_actions(window) -> None:
 
     window.edit_annotation_action = QAction("Annotation Properties", window)
     window.edit_annotation_action.triggered.connect(window.show_annotation_properties)
+    create_registered_actions(window)
 
     window.page_labels_action = QAction("Page Labels...", window)
     window.page_labels_action.triggered.connect(window.show_page_labels_dialog)
@@ -250,6 +271,13 @@ def create_actions(window) -> None:
     window.body_text_edit_action.triggered.connect(
         lambda checked=False: window.reading_workspace.active.body_text_controller.toggle()
     )
+    window.show_vectors_action = QAction("显示矢量图形", window)
+    window.show_vectors_action.setCheckable(True)
+    window.show_vectors_action.setEnabled(False)
+    window.show_vectors_action.setToolTip("编辑模式：用紫色框显示当前页矢量路径；拖框只选完全位于框内的图形。")
+    window.show_vectors_action.triggered.connect(
+        lambda checked=False: window.reading_workspace.active.body_text_controller.set_vectors_visible(checked)
+    )
 
     window.quick_highlight_opacity_spin = QSpinBox()
     window.quick_highlight_opacity_spin.setRange(0, 100)
@@ -291,9 +319,11 @@ def create_actions(window) -> None:
         window.quick_highlight_color_buttons.append((button, color))
 
     window.show_annotations_action = QAction("Annotations", window)
+    window.show_text_analysis_action = QAction("Text Search and Analysis", window)
     window.show_navigation_action = QAction("Navigation", window)
     for action, dock_attribute, show_panel in (
         (window.show_annotations_action, "annotations_dock", window.show_current_page_annotations),
+        (window.show_text_analysis_action, "text_analysis_dock", lambda: show_text_analysis(window)),
         (window.show_navigation_action, "navigation_dock", window.show_navigation),
     ):
         action.setCheckable(True)
@@ -382,6 +412,7 @@ def create_menus(window) -> None:
     view_menu.addAction(window.continuous_view_action)
     view_menu.addSeparator()
     view_menu.addAction(window.show_annotations_action)
+    view_menu.addAction(window.show_text_analysis_action)
     view_menu.addAction(window.show_navigation_action)
     view_menu.addSeparator()
     view_menu.addAction(window.side_by_side_action)
@@ -454,8 +485,6 @@ def create_toolbar(window) -> None:
     toolbar.addAction(window.add_rectangle_action)
     toolbar.addAction(window.add_highlight_action)
     toolbar.addAction(window.add_arrow_action)
-    toolbar.addSeparator()
-    toolbar.addAction(window.body_text_edit_action)
 
     toolbar.addSeparator()
     toolbar.addWidget(QLabel("HL"))
@@ -465,6 +494,9 @@ def create_toolbar(window) -> None:
     toolbar.addWidget(window.quick_highlight_opacity_spin)
     toolbar.addWidget(QLabel("Contrast"))
     toolbar.addWidget(window.ui_contrast_spin)
+    toolbar.addAction(window.load_same_directory_action)
+    toolbar.addAction(window.body_text_edit_action)
+    toolbar.addAction(window.show_vectors_action)
 
     for action, icon_name in (
         (window.zoom_in_action, "zoom_in"),
@@ -479,7 +511,25 @@ def create_toolbar(window) -> None:
         if isinstance(button, QToolButton):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setIconSize(QSize(14, 14))
+            button.setFixedSize(QSize(24, 24))
             button.setAccessibleName(action.text())
+
+    edit_button = toolbar.widgetForAction(window.body_text_edit_action)
+    if isinstance(edit_button, QToolButton):
+        edit_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        edit_button.ensurePolished()
+        option = QStyleOptionToolButton()
+        option.initFrom(edit_button)
+        option.toolButtonStyle = Qt.ToolButtonStyle.ToolButtonTextOnly
+        widths = []
+        for label in ("Enter Editing", "Exit Editing"):
+            option.text = label
+            contents = QSize(edit_button.fontMetrics().horizontalAdvance(label), edit_button.fontMetrics().height())
+            widths.append(edit_button.style().sizeFromContents(
+                QStyle.ContentsType.CT_ToolButton, option, contents, edit_button
+            ).width())
+        # The action text changes with editing state, but its toolbar space must not.
+        edit_button.setFixedWidth(max(widths) + 10)
 
 
 def update_actions(window) -> None:
@@ -489,12 +539,14 @@ def update_actions(window) -> None:
     body = window.reading_workspace.active.body_text_controller
     body.validate_context()
     body_editing = body.enabled
+    window.show_vectors_action.setEnabled(body_editing and not body.image_busy)
+    window.show_vectors_action.setChecked(body_editing and body.show_vectors)
     window.body_text_edit_action.setText("Exit Editing" if body_editing else "Enter Editing")
     window.body_text_edit_action.setChecked(body_editing)
     window.body_text_edit_action.setEnabled(body_editing or not body.blocked())
     window.body_text_edit_action.setToolTip(
         "Exit Editing — 退出编辑，保留未保存的修改。" if body_editing else
-        "Enter Editing — 蓝框正文、绿框图片；图片右键支持删除全文共用对象。"
+        "Enter Editing — 蓝框正文、绿框图片；可开启紫框矢量图形，支持当前页删除。"
     )
     is_reindexing = window.reindex_thread is not None
     is_index_updating = window.index_management_controller.applying
@@ -508,6 +560,7 @@ def update_actions(window) -> None:
     is_continuous = getattr(window, "view_mode", "single") == "continuous"
     for action in (
         window.close_action,
+        window.load_same_directory_action,
         window.save_incremental_action,
         window.save_as_action,
         window.prev_action,
@@ -533,7 +586,11 @@ def update_actions(window) -> None:
         window.page_labels_action,
     ):
         action.setEnabled(has_doc)
-    window.save_action.setEnabled(False)
+    window.save_action.setEnabled(
+        has_doc and not is_reindexing and not is_index_updating
+        and not window.index_management_controller.preparing
+        and not window.bulk_annotation_controller.busy
+    )
     window.delete_annotation_action.setEnabled(has_doc and window.selected_annotation_id is not None)
     window.edit_annotation_action.setEnabled(has_doc and window.selected_annotation_id is not None)
     window.debug_selected_annotation_pdf_object_action.setEnabled(
@@ -575,6 +632,7 @@ def update_actions(window) -> None:
         window.quick_highlight_opacity_spin.setEnabled(False)
 
     window.continuous_view_action.setChecked(is_continuous)
+    update_registered_action_states(window)
     if not has_doc or window.doc is None:
         window.close_action.setEnabled(False)
         window.delete_annotation_action.setEnabled(False)
@@ -598,12 +656,14 @@ def update_actions(window) -> None:
     window.book_label_input.setEnabled(True)
     if window.index_management_controller.is_path_busy(window.pdf_path):
         window.save_incremental_action.setEnabled(False)
+        window.save_action.setEnabled(False)
         window.save_as_action.setEnabled(False)
     if is_reindexing:
         for action in (
             window.open_action,
             window.close_action,
             window.save_incremental_action,
+            window.save_action,
             window.save_as_action,
             window.reindex_current_pdf_action,
             window.clear_annotation_index_action,

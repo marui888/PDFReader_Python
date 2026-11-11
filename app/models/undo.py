@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 import pymupdf as fitz
@@ -20,3 +22,4 @@ class UndoAction:
     line_start: tuple[float, float] | None = None
     line_end: tuple[float, float] | None = None
     line_ending: str = ""
+    children: list[UndoAction] | None = None

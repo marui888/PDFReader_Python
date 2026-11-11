@@ -106,11 +106,13 @@ class ReadingPane(QFrame):
         )
         self.document_tabs = QTabBar(self)
         self.document_tabs.setExpanding(False)
-        self.document_tabs.setMovable(False)
+        # Native QTabBar reordering stays within this pane; no cross-pane drop target.
+        self.document_tabs.setMovable(True)
         self.document_tabs.setIconSize(QSize(8, 8))
         self.document_tabs.hide()
         self.document_tabs.setStyleSheet(document_tabbar_contrast_stylesheet(self.ui_contrast))
         self.document_tabs.currentChanged.connect(self._tab_changed)
+        self.document_tabs.tabMoved.connect(self._tab_moved)
         self.document_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.document_tabs.customContextMenuRequested.connect(self._tab_menu)
         layout = QVBoxLayout(self)
@@ -232,7 +234,8 @@ class ReadingPane(QFrame):
     def eventFilter(self, watched, event):
         if event.type() in {QEvent.Type.MouseButtonPress, QEvent.Type.Wheel,
                             QEvent.Type.KeyPress, QEvent.Type.FocusIn}:
-            self.reading_workspace.activate(self)
+            if not self.reading_workspace.activate(self):
+                return True
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):
@@ -270,10 +273,25 @@ class ReadingPane(QFrame):
     @Slot(int)
     def _tab_changed(self, index):
         if not self.updating_document_tabs:
-            self.reading_workspace.activate(self)
+            self.document_controller.sync_document_tab_order()
+            index = self.document_tabs.currentIndex()
+            if not self.reading_workspace.activate(self):
+                self.updating_document_tabs = True
+                try:
+                    self.document_tabs.setCurrentIndex(self.active_session_index)
+                finally:
+                    self.updating_document_tabs = False
+                return
+            if index == self.active_session_index:
+                return
             self.on_document_tab_changed(index)
+
+    @Slot(int, int)
+    def _tab_moved(self, _from_index, _to_index):
+        self.document_controller.sync_document_tab_order()
 
     @Slot(QPoint)
     def _tab_menu(self, pos):
-        self.reading_workspace.activate(self)
+        if not self.reading_workspace.activate(self):
+            return
         self.show_document_tab_context_menu(pos)

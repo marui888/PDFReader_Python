@@ -29,7 +29,7 @@ class SearchController:
         window.search_annotations_action.setEnabled(not busy)
         window.open_action.setEnabled(not busy)
         window.close_action.setEnabled(not busy and window.doc is not None)
-        window.save_action.setEnabled(False)
+        window.save_action.setEnabled(not busy and window.doc is not None)
         window.save_as_action.setEnabled(not busy and window.doc is not None)
         window.save_incremental_action.setEnabled(not busy and window.doc is not None)
         if window.annotation_search_widget is not None:
@@ -230,6 +230,8 @@ class SearchController:
 
     def jump_to_search_result(self, document_path: str, page_index: int, xref: int) -> None:
         window = self.window
+        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+            return
         for pane in window.reading_workspace.panes:
             pane.canvas_controller.annotation_locator.stop()
         target_path = Path(document_path)

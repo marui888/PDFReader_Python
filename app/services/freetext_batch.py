@@ -9,7 +9,7 @@ import pymupdf as fitz
 from app.repositories.annotation_repository import AnnotationRepository
 from app.services.text_match import TermCondition
 from app.services.text_match import InvalidRegexError
-from app.services.text_match import has_space_boundaries
+from app.services.text_match import literal_match_spans
 from app.services.text_match import normalize_term_conditions
 from app.services.text_match import term_first_match
 from app.services.text_match import term_match_count
@@ -146,18 +146,12 @@ def replace_match_text_with_mode(
         return replace_match_text(text, keyword, replacement)
     output: list[str] = []
     cursor = 0
-    start = 0
-    while True:
-        index = text.find(keyword, start)
-        if index < 0:
-            output.append(text[cursor:])
-            return "".join(output)
-        end = index + len(keyword)
-        if has_space_boundaries(text, index, end):
-            output.append(text[cursor:index])
-            output.append(replacement)
-            cursor = end
-        start = index + 1
+    for index, end in literal_match_spans(text, keyword, whole_word=True):
+        output.append(text[cursor:index])
+        output.append(replacement)
+        cursor = end
+    output.append(text[cursor:])
+    return "".join(output)
 
 
 def preview_replace_text_with_mode(
@@ -214,16 +208,7 @@ def replacement_spans(
             ]
         except re.error as exc:
             raise InvalidRegexError(keyword, exc) from exc
-    spans: list[tuple[int, int, str]] = []
-    start = 0
-    while True:
-        index = text.find(keyword, start)
-        if index < 0:
-            return spans
-        end = index + len(keyword)
-        if not whole_word or has_space_boundaries(text, index, end):
-            spans.append((index, end, replacement))
-        start = index + 1
+    return [(index, end, replacement) for index, end in literal_match_spans(text, keyword, whole_word=whole_word)]
 
 
 def replacement_text_from_spans(text: str, spans: list[tuple[int, int, str]]) -> str:

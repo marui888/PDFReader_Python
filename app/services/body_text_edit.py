@@ -44,42 +44,57 @@ def body_text_blocks(page) -> list[BodyTextBlock]:
     return result
 
 
-def delete_body_text_block(doc, page_index: int, expected: BodyTextBlock) -> None:
-    """Delete one current block; never apply another user's redaction annotations."""
+def validate_body_text_blocks(doc, page_index: int, expected: tuple[BodyTextBlock, ...]) -> None:
+    """Preflight the whole text selection without changing the document."""
+    if not expected:
+        return
     if not doc.is_pdf or not (doc.permissions & fitz.PDF_PERM_MODIFY):
         raise BodyTextDeleteError("该文档不允许修改 PDF 正文。")
     page = doc[page_index]
     if page.rotation:
         raise BodyTextDeleteError("测试版暂不处理旋转页面。")
     blocks = body_text_blocks(page)
-    if expected not in blocks or not expected.horizontal:
+    if any(block not in blocks or not block.horizontal for block in expected):
         raise BodyTextDeleteError("正文区域已变化，请退出后重新进入编辑模式。")
-    rect = fitz.Rect(expected.rect)
-    if rect.is_empty or rect.is_infinite:
-        raise BodyTextDeleteError("正文区域无效。")
-    for block in blocks:
-        if block.number != expected.number and any(rect.intersects(fitz.Rect(box)) for box in block.chars):
-            raise BodyTextDeleteError("该矩形与其他正文区域重叠，测试版拒绝扩大删除范围。")
-    if any(rect.intersects(fitz.Rect(link["from"])) for link in page.get_links()):
-        raise BodyTextDeleteError("该区域包含链接，测试版暂不删除，以免改变链接。")
+    rects = [fitz.Rect(block.rect) for block in expected]
+    selected_numbers = {block.number for block in expected}
+    for rect in rects:
+        if rect.is_empty or rect.is_infinite:
+            raise BodyTextDeleteError("正文区域无效。")
+        for block in blocks:
+            if block.number not in selected_numbers and any(rect.intersects(fitz.Rect(box)) for box in block.chars):
+                raise BodyTextDeleteError("所选矩形与未选正文区域重叠，测试版拒绝扩大删除范围。")
+    if any(rect.intersects(fitz.Rect(link["from"])) for link in page.get_links() for rect in rects):
+        raise BodyTextDeleteError("所选区域包含链接，测试版暂不删除，以免改变链接。")
     for annot in page.annots() or ():
         if annot.type[0] == fitz.PDF_ANNOT_REDACT:
             raise BodyTextDeleteError("本页已有 Redact 删除标记，不能一并应用；本次操作已取消。")
-        if rect.intersects(annot.rect):
-            raise BodyTextDeleteError("该正文区域与注释重叠，测试版暂不删除，以免连带修改或删除笔记。")
+        if any(rect.intersects(annot.rect) for rect in rects):
+            raise BodyTextDeleteError("所选正文区域与注释重叠，测试版暂不删除，以免连带修改或删除笔记。")
+
+
+def delete_body_text_blocks(doc, page_index: int, expected: tuple[BodyTextBlock, ...]) -> None:
+    """Remove all approved text areas in one redaction application."""
+    validate_body_text_blocks(doc, page_index, expected)
+    if not expected:
+        return
+    page = doc[page_index]
     touched = False
-    own_xref = None
+    own_xrefs = []
     try:
         touched = True
-        marker = page.add_redact_annot(rect, fill=False, cross_out=False)
-        own_xref = marker.xref
-        marker = None
+        for block in expected:
+            marker = page.add_redact_annot(fitz.Rect(block.rect), fill=False, cross_out=False)
+            own_xrefs.append(marker.xref)
+            marker = None
         if not page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE,
                                      graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                                      text=fitz.PDF_REDACT_TEXT_REMOVE):
             raise RuntimeError("正文删除未执行。")
+        # This in-memory flag expires when the mandatory save/reopen creates a new Document.
+        doc._pdfreader_body_text_deleted = True
     except Exception as exc:
-        if own_xref is not None:
+        for own_xref in own_xrefs:
             try:
                 marker = page.load_annot(own_xref)
                 if marker is not None:
@@ -87,3 +102,7 @@ def delete_body_text_block(doc, page_index: int, expected: BodyTextBlock) -> Non
             except Exception:
                 pass
         raise BodyTextDeleteError(str(exc), touched=touched) from None
+
+
+def delete_body_text_block(doc, page_index: int, expected: BodyTextBlock) -> None:
+    delete_body_text_blocks(doc, page_index, (expected,))

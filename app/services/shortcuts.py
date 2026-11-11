@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 
 from app.models.annotation_model import QUICK_HIGHLIGHT_COLORS
+from app.services.action_registry import ACTION_REGISTRY
 
 
 DEFAULT_SHORTCUTS: dict[str, str] = {
@@ -20,6 +21,7 @@ DEFAULT_SHORTCUTS: dict[str, str] = {
     "tool_highlight": "Alt+S",
     "tool_freetext": "Alt+O",
     "tool_text": "Alt+T",
+    **{key: definition.default_shortcut for key, definition in ACTION_REGISTRY.items()},
     "zoom_in": "Ctrl+=",
     "zoom_out": "Ctrl+-",
     "toggle_continuous_view": "Alt+V",
@@ -40,6 +42,7 @@ SHORTCUT_LABELS: dict[str, str] = {
     "tool_highlight": "Highlight Mode",
     "tool_freetext": "FreeText Mode",
     "tool_text": "Text Mode",
+    **{key: definition.settings_label for key, definition in ACTION_REGISTRY.items()},
     "zoom_in": "Zoom +",
     "zoom_out": "Zoom -",
     "toggle_continuous_view": "Continuous View",
@@ -82,10 +85,25 @@ def find_shortcut_conflicts(shortcuts: Mapping[str, object]) -> list[tuple[str, 
             conflicts.append((shortcut_text, seen[normalized_key], key))
             continue
         seen[normalized_key] = key
+    prefix = normalized_shortcut(shortcuts.get("freetext_segmented_prefix", ""))
+    if prefix:
+        for key, value in shortcuts.items():
+            text = normalized_shortcut(value)
+            if key != "freetext_segmented_prefix" and text and text.casefold() != prefix.casefold():
+                if (QKeySequence(prefix).matches(QKeySequence(text)) == QKeySequence.SequenceMatch.PartialMatch
+                        or QKeySequence(text).matches(QKeySequence(prefix)) == QKeySequence.SequenceMatch.PartialMatch):
+                    conflicts.append((prefix, "freetext_segmented_prefix", key))
     return conflicts
 
 
 def apply_shortcuts(window) -> None:
+    segmented = getattr(window, "segmented_shortcut_controller", None)
+    if segmented is None:
+        from app.controllers.segmented_shortcut_controller import SegmentedShortcutController
+
+        window.segmented_shortcut_controller = SegmentedShortcutController(window)
+    else:
+        segmented.cancel()
     shortcuts = merged_shortcuts(getattr(window, "shortcuts", {}))
     window.shortcuts = shortcuts
 
@@ -105,6 +123,8 @@ def apply_shortcuts(window) -> None:
     set_action_shortcut(window.continuous_view_action, shortcuts["toggle_continuous_view"])
     set_action_shortcut(window.close_action, shortcuts["close_pdf"])
     set_action_shortcut(window.save_incremental_action, shortcuts["save_incremental"])
+    for key in ACTION_REGISTRY:
+        set_action_shortcut(window.action_registry[key], shortcuts[key])
     refresh_action_tooltips(window, shortcuts)
 
     for index, color in enumerate(QUICK_HIGHLIGHT_COLORS.values(), start=1):
@@ -138,15 +158,29 @@ def refresh_action_tooltips(window, shortcuts: Mapping[str, str]) -> None:
     set_action_tooltip(window.continuous_view_action, "Continuous", shortcuts.get("toggle_continuous_view", ""))
     set_action_tooltip(window.close_action, "Close", shortcuts.get("close_pdf", ""))
     set_action_tooltip(window.save_incremental_action, "Save Incremental", shortcuts.get("save_incremental", ""))
+    for key, definition in ACTION_REGISTRY.items():
+        set_action_tooltip(window.action_registry[key], definition.settings_label, shortcuts.get(key, ""))
     for action in (window.undo_action_qt, window.delete_annotation_action):
         set_action_tooltip(action, action.text(), action.shortcut().toString(QKeySequence.SequenceFormat.NativeText))
     for index, ((name, _color), (button, _button_color)) in enumerate(
         zip(QUICK_HIGHLIGHT_COLORS.items(), window.quick_highlight_color_buttons), start=1
     ):
         shortcut_text = shortcuts.get(f"highlight_color_{index}", "")
-        tooltip = f"{name} ({shortcut_text})" if shortcut_text else name
-        button.setToolTip(tooltip)
-        button.setStatusTip(tooltip)
+        set_highlight_color_tooltip(button, name, shortcut_text, bool(button.property("highlight_is_default")))
+
+
+def set_highlight_color_tooltip(button, name: str, shortcut_text: str, is_default: bool) -> None:
+    button.setProperty("highlight_shortcut", shortcut_text)
+    button.setProperty("highlight_is_default", is_default)
+    title = f"{name} ({shortcut_text})" if shortcut_text else name
+    if is_default:
+        title += "（当前默认颜色）"
+    button.setToolTip(
+        f"{title}\n"
+        "单击：设置默认高亮颜色，并修改选中的高亮注释。\n"
+        "有文字选区时：使用此颜色创建高亮，并保持当前工具模式。"
+    )
+    button.setStatusTip(title)
 
 
 def set_action_tooltip(action, label: str, shortcut_text: str) -> None:

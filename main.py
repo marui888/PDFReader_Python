@@ -6,9 +6,15 @@ from pathlib import Path
 import pymupdf as fitz
 from shiboken6 import isValid
 from app.services.annotation_index import AnnotationIndex
+from app.services.icons import refresh_annotation_cursor_theme
+from app.services.system_cursor_color import system_cursor_foreground
+from app.services.global_hotkey import GlobalActivateHotkey
 from app.repositories.annotation_repository import AnnotationRepository
 from app.search.annotation_search_query import AnnotationSearchQuery
 from app.controllers.annotation_controller import AnnotationController
+from app.controllers.all_annotations_controller import AllAnnotationsController
+from app.controllers.text_search_controller import TextSearchController
+from app.controllers.syntax_analysis_controller import SyntaxAnalysisController
 from app.controllers.canvas_controller import CanvasController
 from app.controllers.document_controller import DocumentController
 from app.controllers.navigation_controller import NavigationController
@@ -66,7 +72,7 @@ from app.widgets.page_labels_dialog import PageLabelsDialog
 from app.widgets.freetext_batch import BatchReplacePreviewDialog
 from app.models.undo import UndoAction
 from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, QThread, QTimer, Slot
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QCursor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -117,6 +123,7 @@ class MainWindow(QMainWindow):
         self.quick_audit_detailed = False
         self.qpdf_bin_dir = r"D:\tools\qpdf-12.3.2-msvc64\bin"
         self.save_incremental_safety_default = True
+        self.confirm_before_save_incrementally = False
         self.anchor_page_basis = "physical"
         self.search_page_size = 500
         self.page_jump_step = 5
@@ -148,6 +155,7 @@ class MainWindow(QMainWindow):
         self.active_scene_drag_start_pos: QPointF | None = None
         self.active_scene_drag_handle: str | None = None
         self.annotations_dock: QDockWidget | None = None
+        self.text_analysis_dock: QDockWidget | None = None
         self.annotations_tabs: QTabWidget | None = None
         self.debug_log_dock: QDockWidget | None = None
         self.debug_log_text: QPlainTextEdit | None = None
@@ -225,6 +233,9 @@ class MainWindow(QMainWindow):
         self.continuous_scroll_timer.deleteLater()
         self.reading_workspace = ReadingWorkspace(self)
         self.setCentralWidget(self.reading_workspace)
+        self.all_annotations_controller = AllAnnotationsController(self)
+        self.text_search_controller = TextSearchController(self)
+        self.syntax_analysis_controller = SyntaxAnalysisController(self)
         self.show_navigation()
         main_window_view.create_scroll_boundary_label(self)
 
@@ -237,6 +248,32 @@ class MainWindow(QMainWindow):
         self.apply_ui_contrast()
         self.show_current_page_annotations()
         self.update_actions()
+        app = QApplication.instance()
+        if app is not None:
+            app.applicationStateChanged.connect(self.refresh_annotation_cursor_colors)
+        self.global_hotkey_service = GlobalActivateHotkey(self)
+        try:
+            self.global_hotkey_service.apply(self.global_activate_shortcut)
+        except Exception as exc:
+            message = f"Global Activate Shortcut ({self.global_activate_shortcut}) unavailable: {exc}"
+            self.log_debug(message)
+            self.statusBar().showMessage(message, 15000)
+
+    @Slot(Qt.ApplicationState)
+    def refresh_annotation_cursor_colors(self, state) -> None:
+        if state != Qt.ApplicationState.ApplicationActive or not refresh_annotation_cursor_theme():
+            return
+        self.log_debug(f"Annotation cursor system foreground: {system_cursor_foreground()}")
+        for pane in self.reading_workspace.panes:
+            if (pane.doc is None or pane.doc.is_closed or pane.body_text_controller.enabled
+                    or pane.inline_freetext_editor.is_active() or pane.active_tool is None):
+                continue
+            viewport = pane.view.viewport()
+            local = viewport.mapFromGlobal(QCursor.pos())
+            if viewport.rect().contains(local):
+                pane.annotation_controller.on_scene_mouse_hover(pane.view.mapToScene(local))
+            else:
+                pane.annotation_controller.update_tool_cursor()
 
     def keyword_metadata_dir(self) -> Path:
         return Path(__file__).with_name("metaData")
@@ -574,6 +611,9 @@ class MainWindow(QMainWindow):
 
     def mark_dirty(self) -> None:
         self.is_dirty = True
+        if hasattr(self, "all_annotations_controller") and hasattr(self, "reading_workspace"):
+            source = self if hasattr(self, "host_window") else self.reading_workspace.active
+            self.all_annotations_controller.note_mutation(source)
         self.canvas_controller.invalidate_continuous_annotation_cache(self.page_index)
         if self.active_session_index is not None and 0 <= self.active_session_index < len(self.sessions):
             self.sessions[self.active_session_index].is_dirty = True
@@ -623,6 +663,9 @@ class MainWindow(QMainWindow):
 
         target_index = max(0, min(page_number - 1, len(self.doc) - 1))
         if target_index == self.page_index:
+            return
+        if not self.annotation_controller.confirm_pending_props_text():
+            self.sync_page_spin()
             return
 
         self.record_view_location_before_navigation()
@@ -721,6 +764,7 @@ class MainWindow(QMainWindow):
         self.quick_audit_detailed = settings.quick_audit_detailed
         self.qpdf_bin_dir = settings.qpdf_bin_dir
         self.save_incremental_safety_default = settings.save_incremental_safety_default
+        self.confirm_before_save_incrementally = settings.confirm_before_save_incrementally
         self.anchor_page_basis = settings.anchor_page_basis
         self.search_page_size = settings.search_page_size
         self.page_jump_step = settings.page_jump_step
@@ -732,6 +776,9 @@ class MainWindow(QMainWindow):
         self.recent_index_sources = settings.recent_index_sources
         self.recent_search_terms = settings.recent_search_terms
         self.shortcuts = settings.shortcuts
+        self.global_activate_shortcut = settings.global_activate_shortcut
+        self.segmented_shortcut_keys = settings.segmented_shortcut_keys
+        self.segmented_shortcut_wait_sec = settings.segmented_shortcut_wait_sec
 
     def save_app_settings(self) -> None:
         settings = AppSettings(
@@ -747,6 +794,7 @@ class MainWindow(QMainWindow):
             quick_audit_detailed=self.quick_audit_detailed,
             qpdf_bin_dir=self.qpdf_bin_dir,
             save_incremental_safety_default=self.save_incremental_safety_default,
+            confirm_before_save_incrementally=self.confirm_before_save_incrementally,
             anchor_page_basis=self.anchor_page_basis,
             search_page_size=self.search_page_size,
             page_jump_step=self.page_jump_step,
@@ -758,6 +806,9 @@ class MainWindow(QMainWindow):
             recent_index_sources=self.recent_index_sources,
             recent_search_terms=self.recent_search_terms,
             shortcuts=self.shortcuts,
+            global_activate_shortcut=self.global_activate_shortcut,
+            segmented_shortcut_keys=self.segmented_shortcut_keys,
+            segmented_shortcut_wait_sec=self.segmented_shortcut_wait_sec,
         )
         save_settings(self.settings_path(), settings)
 
@@ -814,6 +865,12 @@ class MainWindow(QMainWindow):
                 self.annotations_table.apply_ui_contrast(self.ui_contrast)
             else:
                 self.annotations_table.setStyleSheet(annotation_table_contrast_stylesheet(self.ui_contrast))
+        if getattr(self, "all_annotations_widget", None) is not None:
+            self.all_annotations_widget.apply_ui_contrast(self.ui_contrast)
+        if getattr(self, "text_search_widget", None) is not None:
+            self.text_search_widget.apply_ui_contrast(self.ui_contrast)
+        if getattr(self, "text_analysis_widget", None) is not None:
+            self.text_analysis_widget.apply_ui_contrast(self.ui_contrast)
         if getattr(self, "annotation_search_widget", None) is not None and hasattr(
             self.annotation_search_widget,
             "apply_ui_contrast",
@@ -824,6 +881,9 @@ class MainWindow(QMainWindow):
             "apply_ui_contrast",
         ):
             self.batch_freetext_widget.apply_ui_contrast(self.ui_contrast)
+        segmented = getattr(self, "segmented_shortcut_controller", None)
+        if segmented is not None and segmented.popup is not None:
+            segmented.popup.apply_ui_contrast(self.ui_contrast)
 
     def set_ui_contrast(self, value: int) -> None:
         contrast = clamp_contrast(value)
@@ -897,6 +957,9 @@ class MainWindow(QMainWindow):
             return
         target_mode = "continuous" if enabled else "single"
         if self.view_mode == target_mode:
+            return
+        if not self.annotation_controller.confirm_pending_props_text():
+            self.continuous_view_action.setChecked(self.view_mode == "continuous")
             return
         anchor = self.canvas_controller.capture_view_mode_anchor()
         preserve_selection = False
@@ -1781,6 +1844,8 @@ class MainWindow(QMainWindow):
         )
 
     def jump_to_batch_freetext_result(self, page_index: int, xref: int) -> None:
+        if not self.annotation_controller.confirm_pending_props_text():
+            return
         if self.doc is None:
             return
         self.record_view_location_before_navigation()
@@ -2101,6 +2166,7 @@ class MainWindow(QMainWindow):
             return 0
 
         changed = 0
+        undo_children: list[UndoAction] = []
         snapshot = self.active_freetext_snapshot()
         targets_by_page: dict[int, list[FreeTextMatch]] = {}
         for result in self.unique_batch_freetext_targets(results):
@@ -2140,6 +2206,12 @@ class MainWindow(QMainWindow):
                     new_text,
                     font_size,
                     color,
+                )
+                undo_children.append(self.undo_action)
+                first = undo_children[0]
+                self.undo_action = UndoAction(
+                    label=label, operation="batch_property", page_index=first.page_index,
+                    xref=first.xref, app_type="freetext", children=list(undo_children),
                 )
                 if snapshot is not None:
                     snapshot.update_text(result.page_index, result.xref, new_text)
@@ -2196,7 +2268,6 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("No FreeText annotation was changed.")
             return
         self.mark_dirty()
-        self.clear_undo()
         self.canvas_controller.refresh_after_batch_annotation_change(preserve_selection=True)
         self.refresh_properties_panel()
         self.statusBar().showMessage(f"{status_message} Use Save to persist.")
@@ -2264,6 +2335,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         if self.inline_freetext_editor is None:
             return
+        self.annotation_controller.clear_text_selection()
         self.inline_freetext_editor.begin(
             scene_pos,
             text=text,
@@ -2275,13 +2347,14 @@ class MainWindow(QMainWindow):
             max_height=max_height,
         )
         self.inline_freetext_edit_annotation_id = edit_annotation_id
+        self.update_actions()
 
     def default_inline_freetext_editor_height(self, font_size: int | None = None) -> float:
         size = font_size or self.default_freetext_font_size
         font_px = max(1, int(round(size * self.zoom)))
         return float(max(14, ceil(font_px + 2)))
 
-    def begin_inline_freetext_editor_at_left_center(
+    def begin_inline_freetext_editor_at_cursor_top(
         self,
         scene_pos: QPointF,
         text: str = "",
@@ -2290,7 +2363,7 @@ class MainWindow(QMainWindow):
         font_size: int | None = None,
     ) -> None:
         height = height or self.default_inline_freetext_editor_height(font_size)
-        top_left = QPointF(scene_pos.x(), scene_pos.y() - height / 2)
+        top_left = self.annotation_controller.freetext_creation_top_left(scene_pos)
         page_rect = self.page_item.boundingRect()
         top_left.setX(max(page_rect.left(), min(top_left.x(), page_rect.right() - width)))
         top_left.setY(max(page_rect.top(), min(top_left.y(), page_rect.bottom() - height)))
@@ -2328,14 +2401,15 @@ class MainWindow(QMainWindow):
             return False
         return self.inline_freetext_editor.show_keyword_popup(screen_pos)
 
-    def begin_inline_edit_for_selected_freetext(self, scene_pos: QPointF) -> bool:
+    def begin_inline_edit_for_selected_freetext(self, scene_pos: QPointF | None = None) -> bool:
         if self.selected_annotation_id is None:
             return False
-        hit = self.annotation_hit_at_scene_pos(scene_pos)
-        if hit is None or hit[0] != self.selected_annotation_id:
-            return False
-        if hit[1] in {"resize-handle", "arrow-endpoint-handle"}:
-            return False
+        if scene_pos is not None:
+            hit = self.annotation_hit_at_scene_pos(scene_pos)
+            if hit is None or hit[0] != self.selected_annotation_id:
+                return False
+            if hit[1] in {"resize-handle", "arrow-endpoint-handle"}:
+                return False
 
         model = self.annotation_model_map.get(self.selected_annotation_id)
         if model is None or model.app_type != "freetext":
@@ -2362,6 +2436,7 @@ class MainWindow(QMainWindow):
     def on_inline_freetext_accept(self, text: str, scene_pos: QPointF, scene_size) -> None:
         if self.doc is None:
             return
+        self.update_actions()
         edit_annotation_id = self.inline_freetext_edit_annotation_id
         edit_page_index = self.inline_freetext_edit_page_index
         edit_xref = self.inline_freetext_edit_xref
@@ -2405,6 +2480,7 @@ class MainWindow(QMainWindow):
                 )
                 xref = annot.xref
                 self.mark_dirty()
+                self.annotation_controller.auto_fit_created_freetext(edit_page_index, xref)
                 if text_affects_anchor_data("", text):
                     self.mark_navigation_anchors_dirty()
                 self.update_freetext_snapshot_text(edit_page_index, xref, text)
@@ -2429,14 +2505,26 @@ class MainWindow(QMainWindow):
             self.show_error("Add FreeText failed", exc)
 
     def on_inline_freetext_cancel(self) -> None:
+        edit_annotation_id = self.inline_freetext_edit_annotation_id
+        edit_page_index = self.inline_freetext_edit_page_index
         self.inline_freetext_edit_annotation_id = None
         self.inline_freetext_edit_page_index = None
         self.inline_freetext_edit_xref = None
         self.inline_freetext_clear_selection_on_accept = False
         self.show_hidden_inline_freetext_overlay()
-        if self.view_mode == "continuous":
-            self.refresh_annotation_overlay(preserve_selection=True)
+        if self.view_mode == "continuous" and edit_annotation_id is not None:
+            # Cancellation changes no PDF data: restore existing page items,
+            # rather than drawing another overlay at the single-page origin.
+            page_item = self.continuous_page_items.get(edit_page_index)
+            if page_item is not None:
+                for item in page_item.annotation_items or []:
+                    if item.data(0) == edit_annotation_id:
+                        item.setVisible(True)
+            if self.selected_annotation_id == edit_annotation_id:
+                for item in self.selection_items:
+                    item.setVisible(True)
         self.log_debug("Inline FreeText canceled")
+        self.update_actions()
 
     def finish_inline_freetext_edit(
         self,
@@ -2733,6 +2821,8 @@ class MainWindow(QMainWindow):
     def prev_page(self) -> None:
         if self.doc is None or self.page_index <= 0:
             return
+        if not self.annotation_controller.confirm_pending_props_text():
+            return
         self.record_view_location_before_navigation()
         self.annotation_controller.clear_tool_interaction()
         self.page_index -= 1
@@ -2749,6 +2839,8 @@ class MainWindow(QMainWindow):
 
     def next_page(self) -> None:
         if self.doc is None or self.page_index >= len(self.doc) - 1:
+            return
+        if not self.annotation_controller.confirm_pending_props_text():
             return
         self.record_view_location_before_navigation()
         self.annotation_controller.clear_tool_interaction()
@@ -2769,6 +2861,8 @@ class MainWindow(QMainWindow):
             return
         target_index = max(0, min(len(self.doc) - 1, self.page_index + int(delta)))
         if target_index == self.page_index:
+            return
+        if not self.annotation_controller.confirm_pending_props_text():
             return
         self.record_view_location_before_navigation()
         self.annotation_controller.clear_tool_interaction()
@@ -2811,6 +2905,9 @@ class MainWindow(QMainWindow):
         main_window_dialogs.show_error(self, title, exc)
 
     def keyPressEvent(self, event) -> None:
+        if self.annotation_controller.copy_drag.key(event, True):
+            event.accept()
+            return
         if (
             event.key() == Qt.Key.Key_C
             and event.modifiers() & Qt.KeyboardModifier.ControlModifier
@@ -2833,6 +2930,12 @@ class MainWindow(QMainWindow):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event) -> None:
+        if self.annotation_controller.copy_drag.key(event, False):
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
 
     def copy_selected_pdf_text_to_clipboard(self) -> bool:
         return self.annotation_controller.copy_selected_pdf_text_to_clipboard()
@@ -2857,7 +2960,11 @@ class MainWindow(QMainWindow):
         self.stop_continuous_scroll_timer()
         self.cancel_add_tool()
         self.update_current_recent_page()
+        self.all_annotations_controller.shutdown()
+        self.text_search_controller.shutdown()
+        self.syntax_analysis_controller.shutdown()
         self.reading_workspace.shutdown()
+        self.global_hotkey_service.shutdown()
         super().closeEvent(event)
 
 
@@ -2892,4 +2999,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from multiprocessing import freeze_support
+    freeze_support()
     raise SystemExit(main())

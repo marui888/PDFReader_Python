@@ -61,8 +61,10 @@ class ReadingWorkspace(QSplitter):
 
     def activate(self, pane):
         if not self.ready or self.active is pane:
-            return
+            return True
         previous = self.active
+        if previous is not None and not previous.annotation_controller.confirm_pending_props_text():
+            return False
         with self.sync.hold(), self.preserve_tool_mode():
             if previous is not None:
                 previous.body_text_controller.exit()
@@ -75,6 +77,7 @@ class ReadingWorkspace(QSplitter):
             self.note_activation(pane)
             self.paint_active()
             self.refresh_active()
+        return True
 
     def note_activation(self, pane):
         if pane.session is not None:
@@ -83,7 +86,7 @@ class ReadingWorkspace(QSplitter):
 
     def paint_active(self):
         for pane in self.panes:
-            color = "#3985cc" if pane is self.active else "#777777"
+            color = "#DF7474" if pane is self.active else "#777777"
             pane.setStyleSheet(f"ReadingPane {{ border: 2px solid {color}; }}")
 
     def activate_tool(self, tool):
@@ -160,6 +163,9 @@ class ReadingWorkspace(QSplitter):
         enabled = bool(enabled)
         if enabled == self.side_by_side:
             return
+        if not self.active.annotation_controller.confirm_pending_props_text():
+            self.update_actions()
+            return
         self.sync.set_enabled(False)
         with self.preserve_positions():
             left, right = self.panes
@@ -203,6 +209,8 @@ class ReadingWorkspace(QSplitter):
     def move_to_other(self, source, index):
         if not 0 <= index < len(source.sessions):
             return
+        if not self.active.annotation_controller.confirm_pending_props_text():
+            return
         session = source.sessions[index]
         previous = source.session
         if not self.side_by_side:
@@ -213,6 +221,8 @@ class ReadingWorkspace(QSplitter):
 
     def open_in_other(self, source, index):
         if not 0 <= index < len(source.sessions):
+            return
+        if not self.active.annotation_controller.confirm_pending_props_text():
             return
         source.document_controller.save_active_session_state()
         original = source.sessions[index]
@@ -314,6 +324,9 @@ class ReadingWorkspace(QSplitter):
         """Release view-owned PDF references before the mandatory close/reopen."""
         document = source.document
         snapshots = []
+        self.host.all_annotations_controller.before_save(document)
+        self.host.text_search_controller.before_save(document)
+        self.host.syntax_analysis_controller.before_save(document)
         with self.sync.hold():
             for pane, session in self.references(document):
                 pane.body_text_controller.exit()
@@ -346,6 +359,9 @@ class ReadingWorkspace(QSplitter):
             finally:
                 if document.doc is not original_doc:
                     document.undo_action = None
+                    self.host.all_annotations_controller.after_save(document)
+                    self.host.text_search_controller.after_save(document)
+                    self.host.syntax_analysis_controller.after_save(document)
                 self.finish_document_save(document, snapshots)
 
     def finish_document_save(self, document, snapshots):
@@ -363,7 +379,6 @@ class ReadingWorkspace(QSplitter):
                     continue
                 pane.annotation_repo = AnnotationRepository(document.doc)
                 pane.continuous_layout_doc_id = None
-                pane.navigation_anchor_dirty = True
                 pane.page_index = max(0, min(session.page_index, len(document.doc) - 1))
                 pane.render_page(preserve_selection=False, keep_view_position=True)
                 pane.canvas_controller.restore_view_mode_anchor(anchor)
@@ -373,6 +388,8 @@ class ReadingWorkspace(QSplitter):
         self.refresh_active()
 
     def confirm_exit(self):
+        if not self.active.annotation_controller.confirm_pending_props_text():
+            return False
         for pane in self.panes:
             if pane.inline_freetext_editor.is_active():
                 pane.inline_freetext_editor.accept_current()
