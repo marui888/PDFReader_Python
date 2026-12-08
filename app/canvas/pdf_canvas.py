@@ -97,6 +97,17 @@ class PdfCanvasView(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        multi = getattr(getattr(self.owner, "annotation_controller", None), "multi", None)
+        if multi is not None and multi.active:
+            if event.key() == Qt.Key.Key_Escape:
+                multi.clear()
+                event.accept()
+                return
+            if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) or (
+                    event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                    and event.key() in (Qt.Key.Key_C, Qt.Key.Key_X, Qt.Key.Key_V)):
+                event.accept()
+                return
         if self.owner is not None and self.owner.annotation_controller.copy_drag.clipboard_key(event):
             event.accept()
             return
@@ -225,6 +236,9 @@ class AnnotationScene(QGraphicsScene):
                 body.mouse_press(event.scenePos(), event.modifiers())
             event.accept()
             return
+        if self.owner.annotation_controller.multi.press(event):
+            event.accept()
+            return
         if (event.button() == Qt.MouseButton.LeftButton
                 and self.owner.annotation_controller.copy_drag.begin(event.scenePos(), event.modifiers())):
             event.accept()
@@ -242,6 +256,9 @@ class AnnotationScene(QGraphicsScene):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self.owner.annotation_controller.multi.active:
+            event.accept()
+            return
         if self.owner.annotation_controller.copy_drag.move(event.scenePos(), event.modifiers()):
             event.accept()
             return
@@ -268,6 +285,9 @@ class AnnotationScene(QGraphicsScene):
             self.owner.on_scene_mouse_hover(event.scenePos())
 
     def mouseReleaseEvent(self, event) -> None:
+        if self.owner.annotation_controller.multi.active:
+            event.accept()
+            return
         if (event.button() == Qt.MouseButton.RightButton
                 and self.owner.annotation_controller.has_pdf_text_selection()):
             event.accept()
@@ -295,6 +315,9 @@ class AnnotationScene(QGraphicsScene):
             self.owner.on_scene_mouse_release(event.scenePos())
 
     def mouseDoubleClickEvent(self, event) -> None:
+        if self.owner.annotation_controller.multi.active:
+            event.accept()
+            return
         if not self.owner.annotation_controller.confirm_pending_props_text():
             event.accept()
             return

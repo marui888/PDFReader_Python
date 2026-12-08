@@ -22,9 +22,13 @@ class AnnotationController:
     def __init__(self, window) -> None:
         self.window = window
         self.copy_drag = FreeTextCopyController(window)
+        from app.controllers.group_selection import GroupSelection
+        self.multi = GroupSelection(window)
 
     def on_scene_selection_changed(self) -> None:
         window = self.window
+        if self.multi.active:
+            return
         if window.reading_workspace.active is not window:
             return
         if window.updating_scene_selection:
@@ -2145,6 +2149,9 @@ class AnnotationController:
 
     def select_annotation(self, annotation_id: str | None, center_on: bool = False) -> None:
         window = self.window
+        multi = getattr(self, "multi", None)
+        if multi is not None and multi.active:
+            multi.clear(False)
         props = window.properties_page
         target = window.annotation_model_map.get(annotation_id)
         target_key = (id(window), id(window.doc), target.page_index, target.xref) if target is not None else None
@@ -2486,6 +2493,9 @@ class AnnotationController:
 
     def draw_selection_for_model(self, model: AnnotationModel) -> None:
         window = self.window
+        if self.multi.active:
+            self.multi.draw()
+            return
         if getattr(window, "view_mode", "single") == "continuous":
             layout = window.canvas_controller.continuous_layout_for_page(model.page_index)
             scene_offset = layout.scene_rect.topLeft() if layout is not None else QPointF(0, 0)
@@ -2657,6 +2667,9 @@ class AnnotationController:
 
     def show_annotation_context_menu(self, scene_pos, screen_pos) -> None:
         window = self.window
+        if self.multi.active:
+            self.multi.menu(screen_pos)
+            return
         window.clear_scene_drag_state()
         hit = self.annotation_hit_at_scene_pos(scene_pos)
         if hit is None:

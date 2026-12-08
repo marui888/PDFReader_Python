@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtGui import QColor, QCursor, QIcon, QImage, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QImage, QPainter, QPixmap
 
 import qtawesome as qta
 
@@ -10,6 +11,10 @@ from app.services.system_cursor_color import system_cursor_foreground
 
 
 TOOLBAR_ICONS = {
+    "view_back": ("fa5s.arrow-left", 0),
+    "view_forward": ("fa5s.arrow-right", 0),
+    "page_up": ("fa5s.arrow-up", 0),
+    "page_down": ("fa5s.arrow-down", 0),
     "zoom_in": ("fa5s.search-plus", 0),
     "zoom_out": ("fa5s.search-minus", 0),
     "freetext": ("fa5s.font", 0),
@@ -17,6 +22,24 @@ TOOLBAR_ICONS = {
     "highlight": ("fa5s.highlighter", 0),
     "arrow": ("fa5s.long-arrow-alt-right", -45),
 }
+
+
+@lru_cache(maxsize=1)
+def group_icon() -> QIcon:
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        font = QFont("Arial")
+        font.setPixelSize(26)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor("#444444"))
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "G")
+    finally:
+        painter.end()
+    return QIcon(pixmap)
 
 
 @lru_cache(maxsize=16)

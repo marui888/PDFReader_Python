@@ -5,7 +5,7 @@ import re
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QLineEdit, QMenu, QSpinBox, QStyle, QStyleOptionToolButton,
+    QAbstractSpinBox, QComboBox, QLabel, QLineEdit, QMenu, QSpinBox, QStyle, QStyleOptionToolButton,
     QToolBar, QToolButton, QWidget,
 )
 
@@ -182,6 +182,7 @@ def create_actions(window) -> None:
     window.view_forward_action.triggered.connect(window.go_forward_view)
 
     window.page_spin = QSpinBox()
+    window.page_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
     window.page_spin.setMinimum(1)
     window.page_spin.setMaximum(1)
     window.page_spin.setEnabled(False)
@@ -314,10 +315,12 @@ def create_actions(window) -> None:
 
     window.show_annotations_action = QAction("Annotations", window)
     window.show_text_analysis_action = QAction("Full Text Search", window)
+    window.show_groups_action = QAction("Groups", window)
     window.show_navigation_action = QAction("Navigation", window)
     for action, dock_attribute, show_panel in (
         (window.show_annotations_action, "annotations_dock", window.show_current_page_annotations),
         (window.show_text_analysis_action, "text_analysis_dock", lambda: show_text_analysis(window)),
+        (window.show_groups_action, "groups_dock", window.groups_controller.show),
         (window.show_navigation_action, "navigation_dock", window.show_navigation),
     ):
         action.setCheckable(True)
@@ -407,6 +410,7 @@ def create_menus(window) -> None:
     view_menu.addSeparator()
     view_menu.addAction(window.show_annotations_action)
     view_menu.addAction(window.show_text_analysis_action)
+    view_menu.addAction(window.show_groups_action)
     view_menu.addAction(window.show_navigation_action)
     view_menu.addSeparator()
     view_menu.addAction(window.side_by_side_action)
@@ -450,12 +454,6 @@ def create_toolbar(window) -> None:
         toolbar.layout().setSpacing(1)
     window.addToolBar(toolbar)
 
-    toolbar.addAction(window.view_back_action)
-    toolbar.addAction(window.view_forward_action)
-    toolbar.addSeparator()
-
-    toolbar.addAction(window.prev_action)
-    toolbar.addAction(window.next_action)
     toolbar.addWidget(QLabel("PPage"))
     toolbar.addWidget(window.page_spin)
     toolbar.addWidget(window.page_count_label)
@@ -470,6 +468,10 @@ def create_toolbar(window) -> None:
     toolbar.addAction(window.zoom_out_action)
     toolbar.addAction(window.zoom_in_action)
     toolbar.addWidget(window.zoom_scale_combo)
+    toolbar.addAction(window.view_back_action)
+    toolbar.addAction(window.view_forward_action)
+    toolbar.addAction(window.prev_action)
+    toolbar.addAction(window.next_action)
     toolbar.addAction(window.continuous_view_action)
 
     toolbar.addSeparator()
@@ -493,6 +495,10 @@ def create_toolbar(window) -> None:
     toolbar.addAction(window.show_vectors_action)
 
     for action, icon_name in (
+        (window.view_back_action, "view_back"),
+        (window.view_forward_action, "view_forward"),
+        (window.prev_action, "page_up"),
+        (window.next_action, "page_down"),
         (window.zoom_in_action, "zoom_in"),
         (window.zoom_out_action, "zoom_out"),
         (window.add_typewriter_action, "freetext"),
@@ -627,6 +633,18 @@ def update_actions(window) -> None:
 
     window.continuous_view_action.setChecked(is_continuous)
     update_registered_action_states(window)
+    multi = window.reading_workspace.active.annotation_controller.multi
+    if multi.active:
+        for action in (window.delete_annotation_action, window.edit_annotation_action,
+                       window.undo_action_qt, window.bulk_edit_annotation_action):
+            action.setEnabled(False)
+        for shortcut in window.shortcut_objects:
+            shortcut.setEnabled(False)
+        for button, _color in window.quick_highlight_color_buttons:
+            button.setEnabled(False)
+        window.quick_highlight_opacity_spin.setEnabled(False)
+        if window.properties_page is not None:
+            window.properties_page.setEnabled(False)
     if not has_doc or window.doc is None:
         window.close_action.setEnabled(False)
         window.delete_annotation_action.setEnabled(False)

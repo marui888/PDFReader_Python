@@ -162,7 +162,11 @@ class PdfAnnotationWriter:
         annot = self.find_page_annotation_by_xref(page, xref)
         if annot is None:
             raise RuntimeError("The selected annotation was not found on this page.")
+        from app.services.annotation_groups import AnnotationGroups
+        groups = AnnotationGroups(self.doc)
+        groups.groups()  # Reject unsupported relationship data before deleting the annotation.
         page.delete_annot(annot)
+        groups.annotation_deleted(page.number, xref)
         note_annotation_page(self.doc, page.number)
 
     def resize_rect_annotation(

@@ -14,7 +14,8 @@ from app.services.text_match import literal_match_spans, normalize_term_conditio
 def compile_conditions(conditions):
     result = []
     for condition in normalize_term_conditions(conditions):
-        pattern = re.compile(condition.normalized_text() if condition.regex else re.escape(condition.normalized_text()))
+        pattern = re.compile(condition.normalized_text() if condition.regex else re.escape(condition.normalized_text()),
+                             0 if condition.case_sensitive else re.IGNORECASE)
         result.append((condition, pattern))
     if not result:
         raise ValueError("Enter at least one Including term.")
@@ -91,7 +92,8 @@ def search_block(block, page_index, block_index, compiled, mode):
     all_spans, matched_terms = set(), []
     for condition, pattern in compiled:
         spans = ([(match.start(), match.end()) for match in pattern.finditer(text)] if condition.regex
-                 else list(literal_match_spans(text, condition.normalized_text(), whole_word=condition.whole_word)))
+                 else list(literal_match_spans(text, condition.normalized_text(), whole_word=condition.whole_word,
+                                               case_sensitive=condition.case_sensitive)))
         if not spans and mode == "and":
             return None
         if spans:

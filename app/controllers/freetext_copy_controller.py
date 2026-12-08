@@ -18,6 +18,7 @@ class FreeTextCopyController:
     def clipboard_available(self):
         pane = self.pane
         return (pane.doc is not None and not pane.doc.is_closed
+                and not getattr(getattr(getattr(pane, "annotation_controller", None), "multi", None), "active", False)
                 and pane.reading_workspace.active is pane
                 and not pane.inline_freetext_editor.is_active()
                 and not pane.body_text_controller.enabled and self.gesture is None

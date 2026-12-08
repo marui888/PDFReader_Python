@@ -68,6 +68,7 @@ class ReadingWorkspace(QSplitter):
             return False
         with self.sync.hold(), self.preserve_tool_mode():
             if previous is not None:
+                previous.annotation_controller.multi.clear()
                 previous.body_text_controller.exit()
                 previous.canvas_controller.annotation_locator.stop()
                 if previous.inline_freetext_editor.is_active():

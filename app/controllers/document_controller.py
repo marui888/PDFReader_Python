@@ -291,6 +291,7 @@ class DocumentController:
             finally:
                 window.updating_document_tabs = False
             return
+        window.annotation_controller.multi.clear()
         window.body_text_controller.exit()
         window.reading_workspace.sync.set_enabled(False)
 

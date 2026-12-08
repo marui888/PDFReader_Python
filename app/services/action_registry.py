@@ -17,6 +17,7 @@ def can_auto_fit_freetext(window) -> bool:
     return bool(
         model is not None and model.is_supported and model.app_type == "freetext"
         and not pane.body_text_controller.enabled
+        and not getattr(getattr(getattr(pane, "annotation_controller", None), "multi", None), "active", False)
         and not pane.inline_freetext_editor.is_active()
         and not window.index_management_controller.applying
         and not window.index_management_controller.preparing
@@ -37,6 +38,7 @@ def auto_fit_freetext_one_line(window) -> None:
 def can_edit_freetext(window) -> bool:
     pane = window.reading_workspace.active
     if (pane.doc is None or pane.doc.is_closed or pane.body_text_controller.enabled
+            or getattr(getattr(getattr(pane, "annotation_controller", None), "multi", None), "active", False)
             or window.index_management_controller.applying or window.index_management_controller.preparing
             or window.reindex_thread is not None or window.bulk_annotation_controller.busy
             or window.pdf_file_controller.busy):

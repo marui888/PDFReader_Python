@@ -25,6 +25,7 @@ from app.widgets.annotation_properties import AnnotationPropertiesWidget
 from app.widgets.annotation_search import AnnotationSearchWidget
 from app.widgets.freetext_batch import FreeTextBatchWidget
 from app.widgets.navigation import NavigationWidget
+from app.widgets.dock_scroll import set_scrollable_dock_content
 
 
 def show_current_page_annotations(window) -> None:
@@ -103,7 +104,7 @@ def show_current_page_annotations(window) -> None:
         window.annotations_tabs.setTabToolTip(1, "Properties")
         window.annotations_tabs.setTabToolTip(2, "Batch FreeText")
         window.annotations_tabs.setTabToolTip(3, "All annotations in the active PDF; click Load All to read")
-        window.annotations_dock.setWidget(window.annotations_tabs)
+        set_scrollable_dock_content(window.annotations_dock, window.annotations_tabs)
         window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, window.annotations_dock)
         window.resizeDocks([window.annotations_dock], [220], Qt.Orientation.Horizontal)
         window.apply_ui_contrast()
@@ -123,7 +124,7 @@ def show_text_analysis(window) -> None:
                          | QDockWidget.DockWidgetFeature.DockWidgetMovable
                          | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
         panel = window.text_analysis_widget = TextAnalysisWidget(window)
-        dock.setWidget(panel)
+        set_scrollable_dock_content(dock, panel)
         window.text_search_widget = panel.text
         window.text_search_controller.bind(window.text_search_widget)
         window.syntax_analysis_controller.bind(panel)
@@ -138,6 +139,10 @@ def show_text_analysis(window) -> None:
 
 def refresh_properties_panel(window) -> None:
     if window.properties_page is None:
+        return
+    multi = getattr(window.annotation_controller, "multi", None)
+    window.properties_page.setEnabled(not (multi is not None and multi.active))
+    if multi is not None and multi.active:
         return
 
     model = window.annotation_model_map.get(window.selected_annotation_id) if window.selected_annotation_id else None
@@ -185,6 +190,11 @@ def refresh_annotations_table(window) -> None:
         window.text_search_controller.refresh_context()
     if hasattr(window, "syntax_analysis_controller"):
         window.syntax_analysis_controller.refresh_context()
+    multi = getattr(window.annotation_controller, "multi", None)
+    if multi is not None:
+        multi.validate()
+    if hasattr(window, "groups_controller"):
+        window.groups_controller.refresh_context()
 
 
 def refresh_quick_audit(window) -> None:

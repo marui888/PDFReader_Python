@@ -157,6 +157,7 @@ class MainWindow(QMainWindow):
         self.active_scene_drag_handle: str | None = None
         self.annotations_dock: QDockWidget | None = None
         self.text_analysis_dock: QDockWidget | None = None
+        self.groups_dock: QDockWidget | None = None
         self.annotations_tabs: QTabWidget | None = None
         self.debug_log_dock: QDockWidget | None = None
         self.debug_log_text: QPlainTextEdit | None = None
@@ -237,6 +238,8 @@ class MainWindow(QMainWindow):
         self.all_annotations_controller = AllAnnotationsController(self)
         self.text_search_controller = TextSearchController(self)
         self.syntax_analysis_controller = SyntaxAnalysisController(self)
+        from app.controllers.groups_controller import GroupsController
+        self.groups_controller = GroupsController(self)
         self.show_navigation()
         main_window_view.create_scroll_boundary_label(self)
 
@@ -615,6 +618,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "all_annotations_controller") and hasattr(self, "reading_workspace"):
             source = self if hasattr(self, "host_window") else self.reading_workspace.active
             self.all_annotations_controller.note_mutation(source)
+            if hasattr(self, "groups_controller"):
+                self.groups_controller.note_mutation(source)
         self.canvas_controller.invalidate_continuous_annotation_cache(self.page_index)
         if self.active_session_index is not None and 0 <= self.active_session_index < len(self.sessions):
             self.sessions[self.active_session_index].is_dirty = True
@@ -909,6 +914,8 @@ class MainWindow(QMainWindow):
                 root = getattr(self, name, None)
                 if root is not None:
                     compact_tab_title_fonts(root, title_font)
+            if getattr(self, "groups_controller", None) is not None and self.groups_controller.widget is not None:
+                compact_tab_title_fonts(self.groups_controller.widget, title_font)
             if hasattr(self, "reading_workspace"):
                 for pane in self.reading_workspace.panes:
                     compact_tab_title_fonts(pane.document_tabs, title_font)
@@ -2957,6 +2964,10 @@ class MainWindow(QMainWindow):
         main_window_dialogs.show_error(self, title, exc)
 
     def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape and self.annotation_controller.multi.active:
+            self.annotation_controller.multi.clear()
+            event.accept()
+            return
         if self.annotation_controller.copy_drag.key(event, True):
             event.accept()
             return

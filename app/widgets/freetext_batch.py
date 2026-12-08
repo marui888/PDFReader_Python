@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from app.services.freetext_batch import FreeTextMatch
 from app.services.ui_contrast import table_contrast_stylesheet
 from app.widgets.recent_term_input import RecentTermLineEdit
+from app.widgets.term_options import term_checkbox, update_regex_options
 
 
 class FreeTextBatchWidget(QWidget):
@@ -51,14 +52,9 @@ class FreeTextBatchWidget(QWidget):
         self.include_inputs = [RecentTermLineEdit(self) for _index in range(4)]
         for index, input_box in enumerate(self.include_inputs, start=1):
             input_box.setPlaceholderText(f"term{index}")
-        self.include_whole_word_checks = [QCheckBox("W") for _index in range(4)]
-        for checkbox in self.include_whole_word_checks:
-            checkbox.setToolTip("whole word")
-            checkbox.setFixedWidth(34)
-        self.include_regex_checks = [QCheckBox("R") for _index in range(4)]
-        for checkbox in self.include_regex_checks:
-            checkbox.setToolTip("regex")
-            checkbox.setFixedWidth(34)
+        self.include_whole_word_checks = [term_checkbox("Whole word") for _index in range(4)]
+        self.include_regex_checks = [term_checkbox("Regular expression") for _index in range(4)]
+        self.include_case_checks = [term_checkbox("Case sensitive") for _index in range(4)]
 
         self.exclude_mode_combo = QComboBox()
         self.exclude_mode_combo.addItem("AND", "and")
@@ -94,20 +90,26 @@ class FreeTextBatchWidget(QWidget):
         include_header.addStretch(1)
 
         include_row_1 = QHBoxLayout()
+        include_row_1.setSpacing(2)
         include_row_1.addWidget(self.include_inputs[0], 1)
         include_row_1.addWidget(self.include_whole_word_checks[0])
         include_row_1.addWidget(self.include_regex_checks[0])
+        include_row_1.addWidget(self.include_case_checks[0])
         include_row_1.addWidget(self.include_inputs[1], 1)
         include_row_1.addWidget(self.include_whole_word_checks[1])
         include_row_1.addWidget(self.include_regex_checks[1])
+        include_row_1.addWidget(self.include_case_checks[1])
 
         include_row_2 = QHBoxLayout()
+        include_row_2.setSpacing(2)
         include_row_2.addWidget(self.include_inputs[2], 1)
         include_row_2.addWidget(self.include_whole_word_checks[2])
         include_row_2.addWidget(self.include_regex_checks[2])
+        include_row_2.addWidget(self.include_case_checks[2])
         include_row_2.addWidget(self.include_inputs[3], 1)
         include_row_2.addWidget(self.include_whole_word_checks[3])
         include_row_2.addWidget(self.include_regex_checks[3])
+        include_row_2.addWidget(self.include_case_checks[3])
 
         exclude_header = QHBoxLayout()
         exclude_header.addWidget(QLabel("Excluding:"))
@@ -322,10 +324,11 @@ class FreeTextBatchWidget(QWidget):
 
     def current_include_conditions(self) -> list[dict]:
         conditions = []
-        for input_box, whole_word_checkbox, regex_checkbox in zip(
+        for input_box, whole_word_checkbox, regex_checkbox, case_checkbox in zip(
             self.include_inputs,
             self.include_whole_word_checks,
             self.include_regex_checks,
+            self.include_case_checks,
         ):
             text = input_box.text().strip()
             if text:
@@ -334,6 +337,7 @@ class FreeTextBatchWidget(QWidget):
                         "text": text,
                         "whole_word": whole_word_checkbox.isChecked() and not regex_checkbox.isChecked(),
                         "regex": regex_checkbox.isChecked(),
+                        "case_sensitive": case_checkbox.isChecked() and not regex_checkbox.isChecked(),
                     }
                 )
         return conditions
@@ -376,6 +380,8 @@ class FreeTextBatchWidget(QWidget):
             checkbox.setChecked(False)
         for checkbox in self.include_regex_checks:
             checkbox.setChecked(False)
+        for checkbox in self.include_case_checks:
+            checkbox.setChecked(False)
         if not self.replace_target_input.text().strip() or self.replace_target_input.text().strip() == self.last_auto_replace_target:
             self.last_auto_replace_target = ""
             self.replace_target_input.clear()
@@ -390,6 +396,7 @@ class FreeTextBatchWidget(QWidget):
             "include_terms": [input_box.text() for input_box in self.include_inputs],
             "include_whole_words": [checkbox.isChecked() for checkbox in self.include_whole_word_checks],
             "include_regexes": [checkbox.isChecked() for checkbox in self.include_regex_checks],
+            "include_case_sensitive": [checkbox.isChecked() for checkbox in self.include_case_checks],
             "exclude_mode": self.current_exclude_mode(),
             "exclude_terms": [input_box.text() for input_box in self.exclude_inputs],
             "scope": self.current_scope(),
@@ -406,6 +413,7 @@ class FreeTextBatchWidget(QWidget):
         include_terms = list(state.get("include_terms", []))
         include_whole_words = list(state.get("include_whole_words", []))
         include_regexes = list(state.get("include_regexes", []))
+        include_cases = list(state.get("include_case_sensitive", []))
         exclude_terms = list(state.get("exclude_terms", []))
         for index, input_box in enumerate(self.include_inputs):
             input_box.setText(str(include_terms[index]) if index < len(include_terms) else "")
@@ -413,6 +421,10 @@ class FreeTextBatchWidget(QWidget):
             checkbox.setChecked(bool(include_whole_words[index]) if index < len(include_whole_words) else False)
         for index, checkbox in enumerate(self.include_regex_checks):
             checkbox.setChecked(bool(include_regexes[index]) if index < len(include_regexes) else False)
+        for index, checkbox in enumerate(self.include_case_checks):
+            checkbox.setChecked(bool(include_cases[index]) if index < len(include_cases) else False)
+        for index, checkbox in enumerate(self.include_regex_checks):
+            self.on_include_regex_toggled(index, checkbox.isChecked())
         for index, input_box in enumerate(self.exclude_inputs):
             input_box.setText(str(exclude_terms[index]) if index < len(exclude_terms) else "")
         self.replace_input.setText(str(state.get("replace_with", "")))
@@ -425,10 +437,7 @@ class FreeTextBatchWidget(QWidget):
     def on_include_regex_toggled(self, index: int, checked: bool) -> None:
         if index < 0 or index >= len(self.include_whole_word_checks):
             return
-        whole_word_checkbox = self.include_whole_word_checks[index]
-        if checked:
-            whole_word_checkbox.setChecked(False)
-        whole_word_checkbox.setEnabled(not checked)
+        update_regex_options(self.include_whole_word_checks[index], self.include_case_checks[index], checked)
 
     def on_replace_regex_toggled(self, checked: bool) -> None:
         if checked:

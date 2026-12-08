@@ -25,6 +25,81 @@ SQLite: 注释索引、位置标记、属性标记查询
 (Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& c:\PDFReader_Python\.venv\Scripts\Activate.ps1)
 
 =======================================================
+//mr:: 2026_12_08 15_06_28
+在工具栏的 PPage输入框的右边有一对上下的箭头，可以触发翻页，
+这个两个箭头“按钮”，只有最右边那个向下的箭头有用。
+
+1. 取消这一对箭头。
+2. 将prev,next按钮，改成 向上和先下的图标字符。横向占据空间可以减小。
+
+
+//mr:: 2026_12_08 14_46_28
+
+Annotations的，FreeText页，
+Full Text Search的，Text页，
+Groups的，Doc页，
+这3个页中，都有类似的UI布局。
+中都有四个 term输入框，每一个term输入对应两个checkbox: 控制 whole word，或是 正则表达 式。
+改成，只显示 checkbox（而且要减小大小，减小间隔），不显示V,W,R 这样的字样。
+保留正确的tooltips就可以。
+并且在两个checkbox后面在添加一个checkbox，勾选时，表示”区分大小写“，默认值”不勾选“。
+
+
+
+//mr:: 2026_12_08 14_22_24
+添加一个导出选项对话框，触发export按钮时，弹出。
+导出选项：
+1。导出格式：md,json,txt
+2. 导出内容：all，only Highlight
+基础导出信息：
+# Cohesion in English (M\. A\. K\. HALLIDAY  RUQAIYA HASAN) (z\-library\.sk, 1lib\.sk, z\-lib\.sk) — Groups
+
+- PDF：F:\\books English\\Cohesion in English (M\. A\. K\. HALLIDAY  RUQAIYA HASAN) (z\-library\.sk, 1lib\.sk, z\-lib\.sk)\.pdf
+- 导出时间：2026-12-08 14:08:50 +0800
+- 范围：Document
+- 条件关系：AND
+- 筛选条件：无（显示范围内全部组）
+- 导出组数：1
+- 数据状态：当前已加载快照
+
+3. 导出文件名编辑（默认名先填充：PDF文件名和导出日期和时间）
+
+
+//mr:: 2026_12_08 13_32_10
+1.
+在 Full  Text Search 窗体中的Text页中，查询结果列表之前的 那些功能和UI布局，
+全部复刻到 Groups窗体的Doc页中，类似，也放在列表之前，即：为组对象，添加了筛选器。
+这个筛选器是为了筛选组，筛选的内容是组的第一个FreeText元素的content属性。
+
+2.
+此外，添加一个导出筛选结果的功能。
+
+提出你的解决方法和实施步骤。
+
+
+
+//mr:: 2026_12_08 13_19_12
+
+在Doc这个页，Page这个页：
+组的 默认名称 是 使用了 FreeText的 content内容。
+组所在“行”，显示一个G的字符图标；然后再跟 组名称。
+在这个树森林中：
+高亮注释 显示为 被高亮的PDF文本内容。
+“FreeText","Heighlight"这两个字符串不要显示，改成 使用 
+工具栏上 的图标 显示。
+
+
+
+
+//mr:: 2026_12_08 11_48_30
+
+我的想法是：选中一个FreeText对象，然后再按下CTRL不放时，点击另外一个注释，
+才进入多选状态（不用显示GROUP is ON，没有什么意义，需要的是“多选状态”而不是“Grouping“状态）
+
+你说 “多选时不显示单个对象的缩放辅助点”，但是选中的 FreeText有矩形框出现，
+高亮注释 颜色也会”反色“，对吧？
+
+
 //mr:: 2026_12_08 10_09_19
 
 刚才我们讨论了“组”关系的：数据存储结构和依靠现有PDF标准的物理实现。
