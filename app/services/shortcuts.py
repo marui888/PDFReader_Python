@@ -13,9 +13,11 @@ DEFAULT_SHORTCUTS: dict[str, str] = {
     "highlight_color_1": "Alt+Shift+A",
     "highlight_color_2": "Alt+Shift+S",
     "highlight_color_3": "Alt+Shift+D",
-    "highlight_color_4": "Alt+Shift+Z",
-    "highlight_color_5": "Alt+Shift+X",
-    "highlight_color_6": "Alt+Shift+C",
+    "highlight_color_4": "Alt+Shift+F",
+    "highlight_color_5": "Alt+Shift+Q",
+    "highlight_color_6": "Alt+Shift+W",
+    "highlight_color_7": "Alt+Shift+E",
+    "highlight_color_8": "Alt+Shift+R",
     "tool_square": "Alt+G",
     "tool_arrow": "Alt+R",
     "tool_highlight": "Alt+S",
@@ -37,6 +39,8 @@ SHORTCUT_LABELS: dict[str, str] = {
     "highlight_color_4": "Highlight Color 4",
     "highlight_color_5": "Highlight Color 5",
     "highlight_color_6": "Highlight Color 6",
+    "highlight_color_7": "Highlight Color 7",
+    "highlight_color_8": "Highlight Color 8",
     "tool_square": "Square Mode",
     "tool_arrow": "Arrow Mode",
     "tool_highlight": "Highlight Mode",
@@ -68,8 +72,6 @@ def merged_shortcuts(value: Mapping[str, object] | None) -> dict[str, str]:
     for key in DEFAULT_SHORTCUTS:
         if key in value:
             shortcuts[key] = normalized_shortcut(value[key])
-    if shortcuts["highlight_color_6"] == "Alt+Shift+V":
-        shortcuts["highlight_color_6"] = DEFAULT_SHORTCUTS["highlight_color_6"]
     return shortcuts
 
 
@@ -97,6 +99,11 @@ def find_shortcut_conflicts(shortcuts: Mapping[str, object]) -> list[tuple[str, 
 
 
 def apply_shortcuts(window) -> None:
+    # Install first so the segmented-shortcut filter keeps priority.
+    if getattr(window, "alt_shortcut_controller", None) is None:
+        from app.controllers.alt_shortcut_controller import AltShortcutController
+
+        window.alt_shortcut_controller = AltShortcutController(window)
     segmented = getattr(window, "segmented_shortcut_controller", None)
     if segmented is None:
         from app.controllers.segmented_shortcut_controller import SegmentedShortcutController
@@ -140,6 +147,13 @@ def apply_shortcuts(window) -> None:
         )
         window.addAction(shortcut)
         window.shortcut_objects.append(shortcut)
+
+    window.alt_shortcut_controller.actions = [
+        window.add_rectangle_action, window.add_arrow_action, window.add_highlight_action,
+        window.add_typewriter_action, window.text_mode_action, window.zoom_in_action,
+        window.zoom_out_action, window.continuous_view_action, window.close_action,
+        window.save_incremental_action, *window.action_registry.values(), *window.shortcut_objects,
+    ]
 
 
 def set_action_shortcut(action, shortcut_text: str) -> None:

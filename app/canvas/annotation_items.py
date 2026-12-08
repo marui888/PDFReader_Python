@@ -107,9 +107,15 @@ class AnnotationItemRenderer:
             return rect.width()
         return minimum_width
 
+    def stroke_color(self, model: AnnotationModel) -> QColor:
+        color = self.pdf_color(model.color, QColor(255, 0, 0))
+        opacity = model.opacity if model.opacity is not None and model.opacity >= 0 else 1.0
+        color.setAlphaF(max(0.0, min(1.0, opacity)))
+        return color
+
     def add_square_item(self, model: AnnotationModel) -> None:
         rect = self.scene_rect(model.rect)
-        color = self.pdf_color(model.color, QColor(255, 0, 0))
+        color = self.stroke_color(model)
         width = max(1.0, (model.border_width or 1.0) * self.zoom)
         item = self.scene.addRect(rect, QPen(color, width), QBrush(Qt.BrushStyle.NoBrush))
         self.register_item(item, model)
@@ -119,7 +125,7 @@ class AnnotationItemRenderer:
 
     def add_arrow_item(self, model: AnnotationModel) -> None:
         start, end = self.arrow_points(model)
-        color = self.pdf_color(model.color, QColor(255, 0, 0))
+        color = self.stroke_color(model)
         width = max(1.0, (model.border_width or 1.0) * self.zoom)
         pen = QPen(color, width)
         line_item = self.scene.addLine(QLineF(start, end), pen)

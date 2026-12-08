@@ -363,6 +363,14 @@ class NavigationWidget(QTabWidget):
         self.anchors_widget.apply_ui_contrast(contrast)
         self.files_widget.apply_ui_contrast(contrast)
 
+    def set_anchoring_enabled(self, enabled: bool) -> None:
+        changed = getattr(self, "anchoring_enabled", None) != bool(enabled)
+        self.anchoring_enabled = bool(enabled)
+        self.anchors_widget.setEnabled(enabled)
+        if changed and not enabled:
+            self.clear_anchors()
+        self.anchors_widget.empty_label.setText("No anchors" if enabled else "Anchoring disabled")
+
     def set_bookmarks(self, toc: list[list]) -> None:
         self.bookmarks_widget.set_toc(toc)
 
@@ -381,13 +389,13 @@ class NavigationWidget(QTabWidget):
         self.set_anchor_dirty(False)
 
     def set_anchor_dirty(self, dirty: bool) -> None:
-        self.anchor_tab_dirty = bool(dirty)
+        self.anchor_tab_dirty = bool(dirty and getattr(self, "anchoring_enabled", False))
         self.setTabText(1, self.anchor_tab_base_text)
         self.setTabIcon(1, dirty_dot_icon() if self.anchor_tab_dirty else QIcon())
         self.setTabToolTip(1, "Anchor data needs refresh." if self.anchor_tab_dirty else "")
 
     def set_anchor_insert_enabled(self, enabled: bool) -> None:
-        self.anchors_widget.set_insert_enabled(enabled)
+        self.anchors_widget.set_insert_enabled(enabled and getattr(self, "anchoring_enabled", False))
 
     def set_anchor_page_basis(self, page_basis: str) -> None:
         self.anchors_widget.set_page_basis(page_basis)

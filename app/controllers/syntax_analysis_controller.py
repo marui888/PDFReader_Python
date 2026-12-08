@@ -10,6 +10,7 @@ from app.services.all_annotations_worker import file_version
 from app.services.pdf_text_extract import selected_text_from_rects
 from app.services.syntax_worker import SyntaxService
 from app.services.syntax_debug import write_debug_report
+from app.services.retained_search_results import history
 
 
 class SyntaxAnalysisController(TextSearchController):
@@ -17,6 +18,7 @@ class SyntaxAnalysisController(TextSearchController):
 
     def __init__(self, window):
         super().__init__(window)
+        self.result_key = "syntax"
         self.panel = None
         self.service = SyntaxService(self)
         self.service.message_received.connect(self.handle_event)
@@ -34,6 +36,7 @@ class SyntaxAnalysisController(TextSearchController):
         self.view.record_selected.connect(self.select_record)
         self.view.export_requested.connect(self.export_debug_info)
         self.view.results_cleared.connect(self.clear_debug_state)
+        self.view.reset_button.clicked.connect(lambda: history(self.window).forget("syntax", self.owner))
         panel.test.analyze_requested.connect(self.analyze_test)
         panel.test.examples_requested.connect(self.run_examples)
         panel.test.cancel_requested.connect(self.cancel)
@@ -49,8 +52,16 @@ class SyntaxAnalysisController(TextSearchController):
             if self.job_kind == "pdf":
                 self.cancel()
             self.stop_markers()
+            changed_owner = owner is not self.owner
             self.owner, self.native_id = owner, native_id
-            self.view.clear_results()
+            entry = history(self.window).get("syntax", owner)
+            if changed_owner or entry is None:
+                self.view.clear_results()
+                if entry is not None:
+                    self.view.model.append(entry.records)
+                    self.export_context = getattr(entry, "export_context", {})
+            history(self.window).hide(self.view)
+            history(self.window).show("syntax", owner)
             try:
                 self.version = file_version(owner.path) if owner else None
             except OSError:
@@ -79,7 +90,7 @@ class SyntaxAnalysisController(TextSearchController):
                 or window.reindex_thread is not None or window.bulk_annotation_controller.busy
                 or window.pdf_file_controller.busy)
 
-    def find(self):
+    def find(self, query=None):
         self.refresh_context()
         if self.owner is None or self.job_id is not None:
             return
@@ -91,7 +102,7 @@ class SyntaxAnalysisController(TextSearchController):
             pane.inline_freetext_editor.accept_current()
         if document is not self.active_document():
             return
-        structures = self.view.structures()
+        structures = query["structures"] if query is not None else self.view.structures()
         try:
             if not structures:
                 raise ValueError("Select at least one structure.")
@@ -107,12 +118,17 @@ class SyntaxAnalysisController(TextSearchController):
             QMessageBox.warning(self.window, "Syntax", str(exc))
             return
         pages = [pane.page_index] if self.view.scope.currentData() == "current_page" else None
+        if query is not None:
+            pages = query["pages"]
+        self.pending_query = dict(structures=list(structures), pages=pages)
+        self.pending_records = []
         self.job_scope = f"Page {pane.page_index + 1}" if pages is not None else "Document"
-        self.view.clear_results()
+        if not history(self.window).has("syntax", document):
+            self.view.clear_results()
         self.stop_markers()
         self.update_general()
         self.job_owner, self.job_native_id = document, id(document.doc)
-        self.export_context = dict(
+        self.pending_export_context = dict(
             pdf_name=document.path.name, pdf_path=str(document.path), file_version=list(self.version),
             searched_at=datetime.now().astimezone().isoformat(timespec="seconds"),
             scope=self.job_scope, page_indices=pages, selected_structures=list(structures),
@@ -184,7 +200,7 @@ class SyntaxAnalysisController(TextSearchController):
         if not self.valid_job():
             return
         if kind == "batch":
-            self.view.model.append(data)
+            self.pending_records.extend(data)
         elif kind == "status":
             self.job_page.status.setText(data)
         elif kind == "progress":
@@ -197,7 +213,12 @@ class SyntaxAnalysisController(TextSearchController):
                 self.job_page.status.setText(f"Tested {page} / {total} examples")
         elif kind == "done":
             if self.job_kind == "pdf":
+                self.view.clear_results()
+                self.view.model.append(self.pending_records)
+                self.export_context = self.pending_export_context
+                history(self.window).commit("syntax", self.owner, self.view, self.pending_records, self.pending_query)
                 self.export_context.update(data)
+                history(self.window).get("syntax", self.owner).export_context = dict(self.export_context)
                 self.update_general(data)
                 self.view.status.setText(f"{data['matches']} matching sentences; {data['constructions']} structures."
                                          if data["text_pages"] else "No extractable body text. OCR is not included.")
@@ -205,13 +226,15 @@ class SyntaxAnalysisController(TextSearchController):
                 self.panel.test.show_result(data)
         elif kind == "error":
             if self.job_kind == "pdf":
-                self.view.clear_results()
+                if not history(self.window).has("syntax", self.owner):
+                    self.view.clear_results()
             else:
                 self.panel.test.clear_output()
             self.job_page.status.setText("Analysis failed: " + data)
             self.window.log_debug("Syntax analysis: " + data)
 
     def finish_job(self):
+        self.pending_records = []
         self.job_id = self.job_kind = self.job_page = self.job_owner = self.job_native_id = None
         self.accept_results = False
         if self.panel is not None:
@@ -225,7 +248,8 @@ class SyntaxAnalysisController(TextSearchController):
             self.service.cancel()
             self.job_page.status.setText("Analysis cancelled.")
             if self.job_kind == "pdf":
-                self.view.clear_results()
+                if not history(self.window).has("syntax", self.owner):
+                    self.view.clear_results()
 
     def before_save(self, document):
         if self.job_owner is document and self.job_kind == "pdf":
@@ -234,25 +258,27 @@ class SyntaxAnalysisController(TextSearchController):
                 raise RuntimeError("The PDF analysis reader has not stopped. Please retry saving.")
         if document is self.owner and self.view is not None:
             self.stop_markers()
-            self.view.clear_results()
             self.update_general()
-            self.view.status.setText("PDF save/reopen requested. Click Search again.")
 
     def after_save(self, document):
         super().after_save(document)
 
     def body_changed(self, document):
+        history(self.window).note_mutation(document, body=True)
         if document is self.owner and self.view is not None:
             if self.job_kind == "pdf":
                 self.cancel()
             self.stop_markers()
-            self.view.clear_results()
+            if not history(self.window).has("syntax", document):
+                self.view.clear_results()
             self.view.status.setText("Body content changed. Save the PDF before analyzing again.")
             self.update_general()
 
     def select_record(self, record):
         if (record is None or self.owner is None or self.owner is not self.active_document()
                 or self.owner.doc is None or self.owner.doc.is_closed or id(self.owner.doc) != self.native_id):
+            return
+        if not history(self.window).valid_text_location("syntax", self.owner):
             return
         try:
             if file_version(self.owner.path) != self.version:

@@ -60,9 +60,19 @@ class ActionDefinition:
     attribute: str
     execute: Callable[[object], None]
     enabled: Callable[[object], bool]
+    checkable: bool = False
 
 
 ACTION_REGISTRY = {
+    "toggle_sync_vertical": ActionDefinition(
+        text="Sync Vertical Scrolling",
+        settings_label="Sync Vertical Scrolling",
+        default_shortcut="Ctrl+N",
+        attribute="sync_vertical_action",
+        execute=lambda window: window.reading_workspace.sync.set_enabled(window.sync_vertical_action.isChecked()),
+        enabled=lambda window: window.reading_workspace.sync.available(),
+        checkable=True,
+    ),
     "freetext_edit_apply": ActionDefinition(
         text="FreeText Edit / Apply",
         settings_label="FreeText Edit / Apply",
@@ -119,7 +129,8 @@ def create_registered_actions(window) -> None:
     for key, definition in ACTION_REGISTRY.items():
         action = QAction(definition.text, window)
         action.setObjectName(key)
-        if key == "freetext_edit_apply":
+        action.setCheckable(definition.checkable)
+        if key in ("freetext_edit_apply", "toggle_sync_vertical"):
             action.setAutoRepeat(False)
         action.setEnabled(False)
         action.triggered.connect(

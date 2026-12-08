@@ -23,6 +23,7 @@ from app.services.pdf_external_tools import backup_pdf_file
 from app.services.icons import dirty_dot_icon
 from app.services.pdf_external_tools import run_qpdf_check
 from app.services.pdf_external_tools import rewrite_pdf_with_qpdf
+from app.services.save_performance import save_stage, timed_save_method, trace_incremental_save
 
 
 def shared_document_save(method):
@@ -603,6 +604,9 @@ class DocumentController:
             if not workspace.references(session.document):
                 if session.doc is not None and not session.doc.is_closed:
                     session.doc.close()
+                if not window.pdf_file_controller.busy:
+                    from app.services.retained_search_results import history
+                    history(window).drop_document(session.document)
             if was_active and window.sessions:
                 self.set_active_session(min(index, len(window.sessions) - 1), preserve_selection=True)
             workspace.refresh_active()
@@ -651,7 +655,8 @@ class DocumentController:
             return
         index = self.recent_file_index(window.pdf_path)
         if index is None:
-            self.update_recent_file(window.pdf_path, window.page_index)
+            # Position updates must not reinsert an explicitly removed recent
+            # entry. Opening a file adds it through update_recent_file instead.
             return
         window.recent_files[index]["last_page_index"] = window.page_index
         window.save_app_settings()
@@ -793,13 +798,18 @@ class DocumentController:
             window.show_error("Save failed", exc)
             return False
 
+    @trace_incremental_save
     def save_incremental(self, confirm: bool = True) -> bool:
         window = self.window
-        if not window.reading_workspace.active.annotation_controller.confirm_pending_props_text():
+        with save_stage("pending_props_text"):
+            props_accepted = window.reading_workspace.active.annotation_controller.confirm_pending_props_text()
+        if not props_accepted:
             return False
         if window.doc is None:
             return True
-        if not self.index_allows_save():
+        with save_stage("index_guard"):
+            index_allows_save = self.index_allows_save()
+        if not index_allows_save:
             return False
 
         if window.pdf_path is None:
@@ -812,8 +822,11 @@ class DocumentController:
 
         try:
             window.log_debug(f"Save Incremental started: {window.pdf_path}")
-            window.log_current_page_state_snapshot("Before incremental save state snapshot")
-            if not window.doc.can_save_incrementally():
+            with save_stage("pre_save_snapshot"):
+                window.log_current_page_state_snapshot("Before incremental save state snapshot")
+            with save_stage("can_save_incrementally"):
+                can_save = window.doc.can_save_incrementally()
+            if not can_save:
                 window.log_debug(f"Save Incremental unavailable: {window.pdf_path}")
                 if getattr(window.doc, "_pdfreader_body_text_deleted", False):
                     message = "应用正文删除后，不能增量保存，必须完整重写"
@@ -826,19 +839,26 @@ class DocumentController:
 
             run_safety_checks = window.save_incremental_safety_default
             if confirm and window.confirm_before_save_incrementally:
-                proceed, run_safety_checks = main_window_dialogs.confirm_save_incremental(window)
+                with save_stage("confirmation_dialog"):
+                    proceed, run_safety_checks = main_window_dialogs.confirm_save_incremental(window)
                 if not proceed:
                     window.log_debug("Save Incremental canceled by user")
                     return False
 
             backup_path = None
             report_path = None
+            with save_stage("options", backup=bool(run_safety_checks), qpdf=bool(run_safety_checks),
+                            page=window.page_index + 1, view_mode=window.view_mode):
+                pass
             if run_safety_checks:
-                backup_path = backup_pdf_file(window.pdf_path)
+                with save_stage("backup"):
+                    backup_path = backup_pdf_file(window.pdf_path)
                 window.log_debug(f"Save Incremental backup created: {backup_path}")
-            report_path = self.write_incremental_and_reopen(run_safety_checks)
-            window.clear_dirty()
-            window.clear_undo()
+            with save_stage("write_reopen_restore_total"):
+                report_path = self.write_incremental_and_reopen(run_safety_checks)
+            with save_stage("post_save_ui"):
+                window.clear_dirty()
+                window.clear_undo()
             window.log_debug(f"Save Incremental completed: {window.pdf_path} backup={backup_path}")
             window.statusBar().showMessage("Incrementally saved and reopened.")
             details = [f"Incrementally saved and reopened:\n{window.pdf_path}"]
@@ -863,16 +883,19 @@ class DocumentController:
         window = self.window
         page_index = window.page_index
         selected_annotation_id = window.selected_annotation_id
-        window.doc.saveIncr()
+        with save_stage("saveIncr"):
+            window.doc.saveIncr()
         try:
             if run_safety_checks:
-                report_path = run_qpdf_check(window.pdf_path, window.qpdf_bin_dir, fail_on_error=True)
+                with save_stage("qpdf_check"):
+                    report_path = run_qpdf_check(window.pdf_path, window.qpdf_bin_dir, fail_on_error=True)
                 window.log_debug(f"Save Incremental qpdf check OK: {report_path}")
                 return report_path
             return None
         finally:
             self.reopen_current_pdf_after_incremental_save(page_index, selected_annotation_id)
 
+    @timed_save_method("reopen_total")
     def reopen_current_pdf_after_incremental_save(
         self, page_index: int, selected_annotation_id: str | None = None
     ) -> None:
@@ -883,9 +906,11 @@ class DocumentController:
         current_path = window.pdf_path
         window.log_debug(f"Reopen after Save Incremental started: {current_path}")
         window.cancel_add_tool()
-        window.doc.close()
+        with save_stage("close_pdf"):
+            window.doc.close()
         window.doc = None
-        window.doc = fitz.open(current_path)
+        with save_stage("open_pdf"):
+            window.doc = fitz.open(current_path)
         if len(window.doc) == 0:
             window.doc.close()
             window.doc = None
@@ -904,7 +929,8 @@ class DocumentController:
             session.page_index = window.page_index
             session.selected_annotation_id = selected_annotation_id
             session.freetext_snapshot = None
-        window.render_page(preserve_selection=selected_annotation_id is not None, keep_view_position=True)
+        with save_stage("reopen_render", page=window.page_index + 1, view_mode=window.view_mode):
+            window.render_page(preserve_selection=selected_annotation_id is not None, keep_view_position=True)
         window.log_debug(f"Reopen after Save Incremental completed: {current_path} pages={len(window.doc)}")
 
     @shared_document_save

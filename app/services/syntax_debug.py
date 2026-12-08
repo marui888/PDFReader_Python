@@ -18,7 +18,7 @@ def labels_text(record):
 def sentence_details(record):
     lines = [record["text"], "", "Structures: " + labels_text(record)]
     for hit in record["hits"]:
-        heading = "Structure: " if hit.get("kind") == "nominal_postmodifier" else "Verb chain: "
+        heading = "Structure: " if hit.get("kind") in {"nominal_postmodifier", "comparison"} else "Verb chain: "
         lines.extend(["", heading + hit["text"], "Normalized: " + hit["normalized"],
                       "Labels: " + "; ".join(STRUCTURES[k] for k in hit["labels"])])
         if hit.get("kind") == "nominal_postmodifier":
@@ -27,6 +27,8 @@ def sentence_details(record):
                           "Recognition: " + ("Supplementary rule (补充判断)" if hit["recognition"] == "supplementary"
                                              else "Dependency match (依存关系匹配)"),
                           "Reason: " + hit["reason"]])
+        if hit.get("kind") == "comparison":
+            lines.extend(["Variant: " + hit["variant"], "Markers: " + hit["markers"], "Reason: " + hit["reason"]])
         lines.extend(f"  {t['text']}: lemma={t['lemma']}; tag={t['tag']}; dep={t['dep']}; head={t['head']}"
                      for t in hit["evidence"])
     for clause in record["clauses"]:

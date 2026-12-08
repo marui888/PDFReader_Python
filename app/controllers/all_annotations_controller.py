@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QMessageBox
 from app.repositories.annotation_repository import AnnotationRepository
 from app.services.all_annotations_data import AllAnnotationsState, annotation_record, record_key
 from app.services.all_annotations_worker import AllAnnotationsWorker, file_version
+from app.services.retained_search_results import history
 
 
 class AllAnnotationsController(QObject):
@@ -24,6 +25,7 @@ class AllAnnotationsController(QObject):
         self.page_reader = None
         self.page_repository = None
         self.page_buffer = []
+        self.loading_records = []
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setSingleShot(True)
         self.refresh_timer.timeout.connect(self.refresh_changed_pages)
@@ -44,7 +46,8 @@ class AllAnnotationsController(QObject):
             document.all_annotations_state = AllAnnotationsState(id(document.doc), source_version=self.disk_version(document))
         state = document.all_annotations_state
         if state.native_id != id(document.doc):
-            self.invalidate(document, "PDF reopened. Click Load All to reload.")
+            if not history(self.window).has("all", document):
+                self.invalidate(document, "PDF reopened. Click Load All to reload.")
             state.native_id = id(document.doc)
             state.source_version = self.disk_version(document)
         return state
@@ -86,6 +89,7 @@ class AllAnnotationsController(QObject):
         if self.worker is not None:
             self.cancel()
         self.owner = current
+        history(self.window).hide(self.view)
         self.view.set_records([])
         if current is None:
             self.view.set_file("")
@@ -97,6 +101,7 @@ class AllAnnotationsController(QObject):
         self.view.restore_filters(state.filters, len(current.doc))
         self.view.set_records(state.records)
         self.view.set_status(state.message)
+        history(self.window).show("all", current)
         self.view.load_button.setEnabled(self.worker is None)
         if state.loaded and state.pending_pages:
             self.pending_pages.update(state.pending_pages)
@@ -136,15 +141,21 @@ class AllAnnotationsController(QObject):
             return
         state = self.state(document)
         if state.source_version is not None and state.source_version != self.disk_version(document):
-            self.invalidate(document, "The PDF changed on disk. Reopen the PDF before loading its annotations.")
+            if history(self.window).has("all", document):
+                self.view.set_status("The PDF changed on disk. Reopen the PDF before loading its annotations.")
+            else:
+                self.invalidate(document, "The PDF changed on disk. Reopen the PDF before loading its annotations.")
             return
         self.close_page_reader()
         state = self.state(document)
         state.filters = self.view.options()
-        state.records, state.loaded = [], False
+        self.loading_records = []
+        if not history(self.window).has("all", document):
+            state.records, state.loaded = [], False
         state.pending_pages.clear()
         state.message = "Loading all annotations…"
-        self.view.set_records([])
+        if not history(self.window).has("all", document):
+            self.view.set_records([])
         self.view.set_status(state.message)
         self.view.set_busy(True)
         self.job_owner, self.job_native_id, self.job_cancelled = document, id(document.doc), False
@@ -164,8 +175,7 @@ class AllAnnotationsController(QObject):
     @Slot(object)
     def receive_batch(self, records):
         if self.valid_job():
-            self.state(self.owner).records.extend(records)
-            self.view.append_records(records)
+            self.loading_records.extend(records)
 
     @Slot(int, int, int)
     def receive_progress(self, page, total, count):
@@ -179,7 +189,9 @@ class AllAnnotationsController(QObject):
         if not self.valid_job():
             return
         state = self.state(self.owner)
+        state.records = self.loading_records
         state.loaded = True
+        self.view.set_records(state.records)
         state.message = f"Loaded {len(state.records)} annotations."
         if warnings:
             state.message += f" {len(warnings)} read warnings; see Debug Log."
@@ -189,16 +201,21 @@ class AllAnnotationsController(QObject):
         self.view.refresh_facets()
         self.view.apply_filters()
         self.sync_selection()
+        history(self.window).commit("all", self.owner, self.view, state.records, {})
 
     @Slot(str)
     def failed(self, message):
         if self.valid_job():
-            self.invalidate(self.owner, "Loading failed: " + message)
+            if not history(self.window).has("all", self.owner):
+                self.invalidate(self.owner, "Loading failed: " + message)
+            else:
+                self.view.set_status("Loading failed: " + message)
             self.window.log_debug("All Annotations: " + message)
 
     @Slot()
     def finished(self):
         worker = self.worker
+        self.loading_records = []
         self.worker, self.job_owner, self.job_native_id = None, None, None
         if worker is not None:
             worker.deleteLater()
@@ -240,7 +257,9 @@ class AllAnnotationsController(QObject):
         if self.job_owner is document and self.worker is not None:
             self.cancel()
             self.worker.wait(2500)
-        self.invalidate(document, "PDF save/reopen requested. Click Load All to reload.")
+        self.close_page_reader()
+        if not history(self.window).has("all", document):
+            self.invalidate(document, "PDF save/reopen requested. Click Load All to reload.")
 
     def after_save(self, document):
         state = document.all_annotations_state
@@ -253,6 +272,12 @@ class AllAnnotationsController(QObject):
     def note_mutation(self, pane):
         document = pane.document
         if document is None:
+            return
+        history(self.window).note_mutation(document)
+        if history(self.window).get("all", document) is not None:
+            self.close_page_reader()
+            if self.job_owner is document and self.worker is not None:
+                self.cancel()
             return
         pages = getattr(pane.doc, "_pdfreader_annotation_changed_pages", set())
         changed = set(pages)
@@ -309,6 +334,9 @@ class AllAnnotationsController(QObject):
             self.refresh_timer.start(1)
 
     def sync_selection(self):
+        entry = history(self.window).get("all", self.owner)
+        if entry is not None and entry.dirty:
+            return
         if self.view is None or self.owner is None or self.owner is not self.active_document():
             return
         pane = self.window.reading_workspace.active
@@ -327,7 +355,27 @@ class AllAnnotationsController(QObject):
             self.sync_selection()
             return
         document = self.owner
-        if document is not self.active_document() or not pane.annotation_controller.confirm_pending_props_text():
+        if document is not self.active_document():
+            return
+        entry = history(self.window).get("all", document)
+        if entry is not None and entry.dirty:
+            try:
+                page = document.doc[record["page_index"]]
+                annot = page.load_annot(record["xref"])
+                if annot is None:
+                    raise ValueError("missing annotation")
+                live = annotation_record(pane.annotation_repo.annotation_to_model(record["page_index"], annot))
+                if any(live.get(key) != record.get(key) for key in ("app_type", "text", "rect", "creation_date")):
+                    raise ValueError("changed annotation")
+            except Exception:
+                self.view.set_status("目标注释已修改或删除，请重新 Load All。")
+                return
+        page_index, xref = record_key(record)
+        current = pane.annotation_model_map.get(pane.selected_annotation_id)
+        if current is not None and (current.page_index, current.xref) == (page_index, xref):
+            pane.canvas_controller.annotation_locator.show(current)
+            return
+        if not pane.annotation_controller.confirm_pending_props_text():
             self.sync_selection()
             return
         if pane.inline_freetext_editor.is_active():
@@ -341,8 +389,9 @@ class AllAnnotationsController(QObject):
             annot = page.load_annot(xref)
             if annot is None:
                 raise RuntimeError("This annotation no longer exists. Reload the list.")
+            target = pane.annotation_repo.annotation_to_model(page_index, annot)
             if pane.view_mode == "continuous":
-                model = pane.annotation_repo.annotation_to_model(page_index, annot)
+                model = target
                 pane.canvas_controller.scroll_continuous_rect_into_view(page_index, model.rect)
                 pane.annotation_model_map[model.id] = model
                 pane.annotation_controller.select_annotation(model.id, center_on=False)
@@ -355,6 +404,8 @@ class AllAnnotationsController(QObject):
                 model = pane.annotation_model_map.get(pane.selected_annotation_id)
                 if model is not None:
                     pane.annotation_controller.center_on_annotation(model)
+            if not target.is_supported or pane.selected_annotation_id == target.id:
+                pane.canvas_controller.annotation_locator.show(target)
         except Exception as exc:
             self.window.show_error("All Annotations", exc)
 

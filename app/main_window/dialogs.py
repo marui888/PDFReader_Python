@@ -190,6 +190,10 @@ def open_settings(window) -> None:
     normal_layout.addWidget(save_incremental_safety_default_checkbox)
 
     form = QFormLayout()
+    enable_anchoring_checkbox = QCheckBox("Enable anchoring")
+    enable_anchoring_checkbox.setChecked(window.enable_anchoring)
+    enable_anchoring_checkbox.setToolTip("Enable anchor navigation, references and document anchor scanning.")
+    normal_layout.addWidget(enable_anchoring_checkbox)
     font_min_spin = QSpinBox()
     font_min_spin.setRange(1, 72)
     font_min_spin.setValue(window.freetext_font_size_min)
@@ -219,6 +223,8 @@ def open_settings(window) -> None:
     anchor_page_basis_combo.addItem("Physical page", "physical")
     anchor_page_basis_combo.addItem("Book page", "book")
     anchor_page_basis_combo.setCurrentIndex(1 if window.anchor_page_basis == "book" else 0)
+    anchor_page_basis_combo.setEnabled(window.enable_anchoring)
+    enable_anchoring_checkbox.toggled.connect(anchor_page_basis_combo.setEnabled)
     form.addRow("Anchor page basis", anchor_page_basis_combo)
 
     qpdf_bin_dir_edit = QLineEdit()
@@ -415,6 +421,8 @@ def open_settings(window) -> None:
         window.search_page_size = max(1, search_page_size_spin.value())
         window.page_jump_step = max(1, page_jump_step_spin.value())
         old_anchor_page_basis = window.anchor_page_basis
+        anchoring_changed = window.enable_anchoring != enable_anchoring_checkbox.isChecked()
+        window.enable_anchoring = enable_anchoring_checkbox.isChecked()
         window.anchor_page_basis = anchor_page_basis_combo.currentData()
         if window.anchor_page_basis != old_anchor_page_basis:
             window.mark_navigation_anchors_dirty()
@@ -431,6 +439,9 @@ def open_settings(window) -> None:
             window.annotation_search_widget.set_page_size(window.search_page_size)
         try:
             window.save_app_settings()
+            if anchoring_changed:
+                window.navigation_controller.anchoring_setting_changed()
+                window.refresh_properties_panel()
             if window.doc is not None:
                 window.render_page(preserve_selection=True)
         except Exception as exc:

@@ -11,6 +11,7 @@ from app.controllers.scroll_sync_controller import ScrollSyncController
 from app.models.document_session import DocumentSession
 from app.repositories.annotation_repository import AnnotationRepository
 from app.widgets.reading_pane import ReadingPane
+from app.services.save_performance import save_stage, timed_save_method
 
 
 class ReadingWorkspace(QSplitter):
@@ -320,13 +321,17 @@ class ReadingWorkspace(QSplitter):
                     pane.canvas_controller.restore_view_mode_anchor(anchor)
         self.update_actions()
 
+    @timed_save_method("prepare_views_total")
     def prepare_document_save(self, source):
         """Release view-owned PDF references before the mandatory close/reopen."""
         document = source.document
         snapshots = []
-        self.host.all_annotations_controller.before_save(document)
-        self.host.text_search_controller.before_save(document)
-        self.host.syntax_analysis_controller.before_save(document)
+        with save_stage("stop_all_annotations_reader"):
+            self.host.all_annotations_controller.before_save(document)
+        with save_stage("stop_text_reader"):
+            self.host.text_search_controller.before_save(document)
+        with save_stage("stop_syntax_reader"):
+            self.host.syntax_analysis_controller.before_save(document)
         with self.sync.hold():
             for pane, session in self.references(document):
                 pane.body_text_controller.exit()
@@ -359,11 +364,16 @@ class ReadingWorkspace(QSplitter):
             finally:
                 if document.doc is not original_doc:
                     document.undo_action = None
-                    self.host.all_annotations_controller.after_save(document)
-                    self.host.text_search_controller.after_save(document)
-                    self.host.syntax_analysis_controller.after_save(document)
+                    with save_stage("notify_reopened_readers"):
+                        self.host.all_annotations_controller.after_save(document)
+                        self.host.text_search_controller.after_save(document)
+                        self.host.syntax_analysis_controller.after_save(document)
                 self.finish_document_save(document, snapshots)
+                if document.doc is not original_doc and document.doc is not None and not document.doc.is_closed:
+                    from app.services.retained_search_results import history
+                    history(self.host).after_save(document)
 
+    @timed_save_method("restore_views_total")
     def finish_document_save(self, document, snapshots):
         with self.sync.hold():
             for pane, session in self.references(document):
@@ -380,12 +390,16 @@ class ReadingWorkspace(QSplitter):
                 pane.annotation_repo = AnnotationRepository(document.doc)
                 pane.continuous_layout_doc_id = None
                 pane.page_index = max(0, min(session.page_index, len(document.doc) - 1))
-                pane.render_page(preserve_selection=False, keep_view_position=True)
-                pane.canvas_controller.restore_view_mode_anchor(anchor)
-                pane.document_controller.save_active_session_state()
+                with save_stage("restore_pane_render", pane=id(pane), page=pane.page_index + 1, view_mode=pane.view_mode):
+                    pane.render_page(preserve_selection=False, keep_view_position=True)
+                with save_stage("restore_scroll_anchor", pane=id(pane)):
+                    pane.canvas_controller.restore_view_mode_anchor(anchor)
+                with save_stage("restore_session_state", pane=id(pane)):
+                    pane.document_controller.save_active_session_state()
         if not self.sync.available():
             self.sync.set_enabled(False)
-        self.refresh_active()
+        with save_stage("restore_active_ui"):
+            self.refresh_active()
 
     def confirm_exit(self):
         if not self.active.annotation_controller.confirm_pending_props_text():

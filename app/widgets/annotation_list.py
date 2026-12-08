@@ -5,9 +5,10 @@ from PySide6.QtWidgets import QAbstractItemView, QTableWidget, QTableWidgetItem
 
 from app.models.annotation_model import AnnotationModel
 from app.services.ui_contrast import annotation_table_contrast_stylesheet
+from app.widgets.annotation_result_tables import MouseSelectionMixin
 
 
-class AnnotationListWidget(QTableWidget):
+class AnnotationListWidget(MouseSelectionMixin, QTableWidget):
     def __init__(
         self,
         rect_text: Callable[[object], str],

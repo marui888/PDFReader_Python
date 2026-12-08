@@ -113,6 +113,38 @@ class AnalysisTests(TestCase):
             with self.subTest(text=text):
                 self.assertFalse(any(RULE_KEY in r["labels"] for r in analyze_text(self.nlp, text)))
 
+    def test_pages_indicated_full_paragraph(self):
+        text = (
+            "Tree diagrams for the expressions listed in [1\u201340] below are given on the pages indicated. "
+            "The conventions used in the diagrams are explained in the commentaries on [1] (the major concepts), "
+            "[3] (for the \u2018gap\u2019 notation), and [8] (for the abbreviatory triangle)."
+        )
+        records = analyze_text(self.nlp, text, include_tokens=True)
+        hits = [h for r in records for h in r["hits"] if RULE_KEY in h["labels"]]
+        self.assertEqual(len(hits), 1, hits)
+        hit = hits[0]
+        self.assertEqual(hit["noun"], "pages")
+        self.assertEqual(hit["nominal"], "the pages")
+        self.assertEqual(hit["modifier"], "indicated")
+        self.assertEqual(hit["recognition"], "supplementary")
+        self.assertEqual(text[hit["start"]:hit["end"]], "the pages indicated")
+        self.assertIn("conjunct governor", hit["reason"])
+
+    def test_pp_conj_repair_keeps_real_predicates_and_nonterminal_modifiers_excluded(self):
+        for text in [
+            "The notes were printed on the pages and distributed.",
+            "They worked on the pages and rested.",
+            "He worked on the pages, but she indicated the figures.",
+            "He worked on the pages which indicated the figures.",
+            "He worked on the pages that he indicated.",
+            "Tree diagrams are given on the pages indicated below.",
+            "Tree diagrams are given on the pages indicated in the report.",
+            "Tree diagrams are given on the pages to be indicated.",
+            "The pages indicated the answer.",
+        ]:
+            with self.subTest(text=text):
+                self.assertFalse(any(RULE_KEY in r["labels"] for r in analyze_text(self.nlp, text)))
+
     def test_infinitives_and_misparsed_pp_predicate_are_excluded(self):
         for name, text, expected in POSTNOMINAL_EXAMPLES:
             if expected:
@@ -303,6 +335,7 @@ class LifecycleTests(TestCase):
         self.controller.view = Mock()
         self.controller.panel = Mock()
         self.owner = SimpleNamespace(path=Path(__file__), doc=SimpleNamespace(is_closed=False))
+        self.controller.window = SimpleNamespace(reading_workspace=SimpleNamespace(active=SimpleNamespace(document=self.owner)))
         self.controller.owner = self.owner
         self.controller.native_id = id(self.owner.doc)
         self.controller.active_document = lambda: self.owner

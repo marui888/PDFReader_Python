@@ -47,6 +47,16 @@ def application_contrast_stylesheet(contrast: int) -> str:
 def menu_contrast_stylesheet(contrast: int) -> str:
     colors = ui_contrast_colors(contrast)
     return f"""
+    QMenuBar {{
+        padding: 0px;
+        margin: 0px;
+        border: 0px;
+    }}
+    QMenuBar::item {{
+        padding: 1px 6px;
+        margin: 0px;
+        border: 0px;
+    }}
     QMenuBar::item:selected {{
         background-color: {colors["hover"]};
         color: #111111;
@@ -120,8 +130,24 @@ def toolbar_contrast_stylesheet(contrast: int) -> str:
     }}
     QToolBar#mainToolbar QToolButton {{
         border: 1px solid transparent;
-        padding: 2px 4px;
+        padding: 1px 4px;
         margin: 0px;
+    }}
+    QToolBar#mainToolbar QSpinBox,
+    QToolBar#mainToolbar QComboBox,
+    QToolBar#mainToolbar QLineEdit {{
+        padding-top: 1px;
+        padding-bottom: 1px;
+        margin-top: 0px;
+        margin-bottom: 0px;
+    }}
+    QToolBar#mainToolbar QAbstractSpinBox QLineEdit,
+    QToolBar#mainToolbar QComboBox QLineEdit {{
+        /* The outer control supplies padding; do not add it a second time. */
+        padding-top: 0px;
+        padding-bottom: 0px;
+        margin-top: 0px;
+        margin-bottom: 0px;
     }}
     QToolBar#mainToolbar QToolButton:!checked:hover {{
         background-color: {colors["hover"]};
@@ -148,6 +174,15 @@ def toolbar_contrast_stylesheet(contrast: int) -> str:
         color: #111111;
         border: 1px solid {colors["pressed"]};
     }}
+    QToolBar#mainToolbar QToolButton,
+    QToolBar#mainToolbar QToolButton:!checked:hover,
+    QToolBar#mainToolbar QToolButton:!checked:pressed,
+    QToolBar#mainToolbar QToolButton:checked,
+    QToolBar#mainToolbar QToolButton:checked:hover,
+    QToolBar#mainToolbar QToolButton:checked:pressed {{
+        border-top-width: 0px;
+        border-bottom-width: 0px;
+    }}
     """
 
 
@@ -160,8 +195,8 @@ def tabbar_contrast_stylesheet(contrast: int) -> str:
     QTabBar::tab {{
         background-color: {colors["tab"]};
         border: 1px solid #b8b8b8;
-        padding: 4px 6px;
-        margin: 1px;
+        padding: 1px 6px;
+        margin: 0px 1px;
     }}
     QTabBar::tab:hover {{
         background-color: {colors["tab_hover"]};
@@ -215,9 +250,8 @@ def document_tabbar_contrast_stylesheet(contrast: int) -> str:
         background: {colors["tab"]};
         border: 1px solid #b8b8b8;
         border-bottom-color: #8f8f8f;
-        padding: 2px 6px;
-        margin-right: 1px;
-        min-height: 18px;
+        padding: 1px 6px;
+        margin: 0px 1px 0px 0px;
     }}
     QTabBar::tab:hover {{
         background: {colors["tab_hover"]};
@@ -233,3 +267,36 @@ def document_tabbar_contrast_stylesheet(contrast: int) -> str:
         color: #444;
     }}
     """
+
+
+def align_toolbar_button_heights(toolbar, menu_bar) -> None:
+    """Constrain ordinary action buttons, not the toolbar row or embedded widgets."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QToolButton, QWidgetAction
+
+    menu_bar.ensurePolished()
+    # Menu titles have no border and 1px of padding above and below the text.
+    title_height = menu_bar.fontMetrics().height() + 2
+    for action in toolbar.actions():
+        if isinstance(action, QWidgetAction):
+            continue  # Keep the custom color swatches and input widgets intact.
+        button = toolbar.widgetForAction(action)
+        if not isinstance(button, QToolButton):
+            continue
+        button.ensurePolished()
+        content_height = button.fontMetrics().height()
+        if not button.icon().isNull():
+            icon_height = button.iconSize().height()
+            content_height = (icon_height if button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+                              else max(content_height, icon_height))
+        button.setFixedHeight(max(title_height, content_height + 2))
+
+
+def compact_tab_title_fonts(root, reference_font) -> None:
+    """Change tab bars only: QTabWidget fonts would also resize page content."""
+    from PySide6.QtWidgets import QTabBar
+
+    bars = [root] if isinstance(root, QTabBar) else root.findChildren(QTabBar)
+    for bar in bars:
+        # Copy the QFont intact, including DPI-aware point or pixel sizing.
+        bar.setFont(reference_font)

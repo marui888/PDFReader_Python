@@ -7,6 +7,7 @@ from app.services.ui_contrast import clamp_contrast
 from app.services.search_term_history import normalize_search_terms
 from app.services.segmented_shortcuts import clamp_segmented_wait, normalize_segmented_keys
 from app.services.global_hotkey import DEFAULT_ACTIVATE_SHORTCUT
+from app.services.document_font_size import valid_document_font_size
 
 
 @dataclass
@@ -25,6 +26,7 @@ class AppSettings:
     save_incremental_safety_default: bool = True
     confirm_before_save_incrementally: bool = False
     anchor_page_basis: str = "physical"
+    enable_anchoring: bool = False
     search_page_size: int = 500
     page_jump_step: int = 5
     ui_contrast: int = 35
@@ -44,7 +46,7 @@ def settings_path(base_file: str | Path) -> Path:
     return Path(base_file).with_name("PDFReaderSetting.json")
 
 
-def load_settings(path: Path, max_recent_files: int = 10) -> AppSettings:
+def load_settings(path: Path, max_recent_files: int = 20) -> AppSettings:
     settings = AppSettings()
     if not path.exists():
         return settings
@@ -72,6 +74,7 @@ def load_settings(path: Path, max_recent_files: int = 10) -> AppSettings:
     settings.confirm_before_save_incrementally = bool(
         data.get("confirm_before_save_incrementally", settings.confirm_before_save_incrementally)
     )
+    settings.enable_anchoring = bool(data.get("enable_anchoring", settings.enable_anchoring))
     anchor_page_basis = str(data.get("anchor_page_basis", settings.anchor_page_basis))
     if anchor_page_basis in {"physical", "book"}:
         settings.anchor_page_basis = anchor_page_basis
@@ -148,6 +151,7 @@ def save_settings(path: Path, settings: AppSettings) -> None:
         "save_incremental_safety_default": settings.save_incremental_safety_default,
         "confirm_before_save_incrementally": settings.confirm_before_save_incrementally,
         "anchor_page_basis": settings.anchor_page_basis,
+        "enable_anchoring": settings.enable_anchoring,
         "search_page_size": settings.search_page_size,
         "page_jump_step": settings.page_jump_step,
         "ui_contrast": settings.ui_contrast,
@@ -190,6 +194,9 @@ def normalize_recent_files(value, max_recent_files: int) -> list[dict]:
                 "last_opened_at": str(item.get("last_opened_at", "")),
             }
         )
+        font_size = valid_document_font_size(item.get("freetext_font_size"))
+        if font_size is not None:
+            records[-1]["freetext_font_size"] = font_size
         if len(records) >= max_recent_files:
             break
     return records

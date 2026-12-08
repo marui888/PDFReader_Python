@@ -13,6 +13,7 @@ from app.models.annotation_model import QUICK_HIGHLIGHT_COLORS
 from app.services.icons import toolbar_icon
 from app.services.action_registry import create_registered_actions, update_registered_action_states
 from app.services.shortcuts import set_highlight_color_tooltip
+from app.main_window.view import refresh_sync_vertical_hint
 from app.main_window.docks import show_text_analysis
 
 
@@ -220,12 +221,7 @@ def create_actions(window) -> None:
     window.side_by_side_action = QAction("Side by Side", window)
     window.side_by_side_action.setCheckable(True)
     window.side_by_side_action.triggered.connect(window.reading_workspace.set_side_by_side)
-    window.sync_vertical_action = QAction("Sync Vertical Scrolling", window)
-    window.sync_vertical_action.setCheckable(True)
-    window.sync_vertical_action.setEnabled(False)
-    window.sync_vertical_action.triggered.connect(
-        lambda checked=False: window.reading_workspace.sync.set_enabled(checked)
-    )
+    window.sync_vertical_action.changed.connect(lambda: refresh_sync_vertical_hint(window))
 
     window.text_mode_action = QAction("Text", window)
     window.text_mode_action.setCheckable(True)
@@ -283,7 +279,6 @@ def create_actions(window) -> None:
     window.quick_highlight_opacity_spin.setRange(0, 100)
     window.quick_highlight_opacity_spin.setValue(round(window.default_highlight_opacity * 100))
     window.quick_highlight_opacity_spin.setFixedWidth(70)
-    window.quick_highlight_opacity_spin.setMinimumHeight(22)
     window.quick_highlight_opacity_spin.setToolTip("Highlight opacity 0-100")
     window.quick_highlight_opacity_spin.valueChanged.connect(
         lambda value: on_quick_highlight_opacity_changed(window, value)
@@ -292,7 +287,6 @@ def create_actions(window) -> None:
     window.ui_contrast_spin.setRange(0, 100)
     window.ui_contrast_spin.setValue(window.ui_contrast)
     window.ui_contrast_spin.setFixedWidth(72)
-    window.ui_contrast_spin.setMinimumHeight(22)
     window.ui_contrast_spin.setToolTip("UI hover/selected contrast 0-100")
     window.ui_contrast_spin.valueChanged.connect(lambda value: window.set_ui_contrast(value))
     window.quick_highlight_color_buttons = []
@@ -319,7 +313,7 @@ def create_actions(window) -> None:
         window.quick_highlight_color_buttons.append((button, color))
 
     window.show_annotations_action = QAction("Annotations", window)
-    window.show_text_analysis_action = QAction("Text Search and Analysis", window)
+    window.show_text_analysis_action = QAction("Full Text Search", window)
     window.show_navigation_action = QAction("Navigation", window)
     for action, dock_attribute, show_panel in (
         (window.show_annotations_action, "annotations_dock", window.show_current_page_annotations),
@@ -511,7 +505,7 @@ def create_toolbar(window) -> None:
         if isinstance(button, QToolButton):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setIconSize(QSize(14, 14))
-            button.setFixedSize(QSize(24, 24))
+            button.setFixedWidth(24)
             button.setAccessibleName(action.text())
 
     edit_button = toolbar.widgetForAction(window.body_text_edit_action)

@@ -125,6 +125,7 @@ class MainWindow(QMainWindow):
         self.save_incremental_safety_default = True
         self.confirm_before_save_incrementally = False
         self.anchor_page_basis = "physical"
+        self.enable_anchoring = False
         self.search_page_size = 500
         self.page_jump_step = 5
         self.ui_contrast = 35
@@ -135,7 +136,7 @@ class MainWindow(QMainWindow):
         self.recent_search_rule_files: list[str] = []
         self.shortcuts: dict[str, str] = {}
         self.shortcut_objects: list[object] = []
-        self.max_recent_files = 10
+        self.max_recent_files = 20
         self.debug_log: list[str] = []
         self.annotation_index = AnnotationIndex(self.index_path())
         self.load_app_settings()
@@ -624,6 +625,8 @@ class MainWindow(QMainWindow):
             self.reading_workspace.document_changed(source)
 
     def mark_navigation_anchors_dirty(self) -> None:
+        if not self.enable_anchoring:
+            return
         self.navigation_anchor_dirty = True
         self.navigation_anchor_manual_refresh_required = True
         self.navigation_anchor_manual_refresh_doc_id = id(self.doc) if self.doc is not None else None
@@ -766,6 +769,7 @@ class MainWindow(QMainWindow):
         self.save_incremental_safety_default = settings.save_incremental_safety_default
         self.confirm_before_save_incrementally = settings.confirm_before_save_incrementally
         self.anchor_page_basis = settings.anchor_page_basis
+        self.enable_anchoring = settings.enable_anchoring
         self.search_page_size = settings.search_page_size
         self.page_jump_step = settings.page_jump_step
         self.ui_contrast = settings.ui_contrast
@@ -796,6 +800,7 @@ class MainWindow(QMainWindow):
             save_incremental_safety_default=self.save_incremental_safety_default,
             confirm_before_save_incrementally=self.confirm_before_save_incrementally,
             anchor_page_basis=self.anchor_page_basis,
+            enable_anchoring=self.enable_anchoring,
             search_page_size=self.search_page_size,
             page_jump_step=self.page_jump_step,
             ui_contrast=self.ui_contrast,
@@ -838,8 +843,18 @@ class MainWindow(QMainWindow):
             app.setStyleSheet(stylesheet)
         self.setStyleSheet(stylesheet)
         if hasattr(self, "menuBar"):
-            self.menuBar().setStyleSheet(menu_stylesheet)
-            for menu in self.menuBar().findChildren(QMenu):
+            bar = self.menuBar()
+            # Keep popup fonts unchanged when changing their parent's font.
+            popup_fonts = [(menu, menu.font()) for menu in bar.findChildren(QMenu)]
+            toolbar = getattr(self, "main_toolbar", None)
+            if toolbar is not None:
+                text_button = toolbar.widgetForAction(self.text_mode_action)
+                if text_button is not None:
+                    bar.setFont(text_button.font())
+            bar.setContentsMargins(0, 0, 0, 0)
+            bar.setStyleSheet(menu_stylesheet)
+            for menu, font in popup_fonts:
+                menu.setFont(font)
                 menu.setStyleSheet(menu_stylesheet)
         for menu in getattr(self, "contrast_menus", []):
             menu.setStyleSheet(menu_stylesheet)
@@ -884,6 +899,24 @@ class MainWindow(QMainWindow):
         segmented = getattr(self, "segmented_shortcut_controller", None)
         if segmented is not None and segmented.popup is not None:
             segmented.popup.apply_ui_contrast(self.ui_contrast)
+        toolbar = getattr(self, "main_toolbar", None)
+        text_button = toolbar.widgetForAction(self.text_mode_action) if toolbar is not None else None
+        if text_button is not None:
+            from app.services.ui_contrast import compact_tab_title_fonts
+
+            title_font = text_button.font()
+            for name in ("navigation_widget", "annotations_tabs", "text_analysis_widget"):
+                root = getattr(self, name, None)
+                if root is not None:
+                    compact_tab_title_fonts(root, title_font)
+            if hasattr(self, "reading_workspace"):
+                for pane in self.reading_workspace.panes:
+                    compact_tab_title_fonts(pane.document_tabs, title_font)
+            else:
+                compact_tab_title_fonts(self.document_tabs, title_font)
+            from app.services.ui_contrast import align_toolbar_button_heights
+
+            align_toolbar_button_heights(toolbar, self.menuBar())
 
     def set_ui_contrast(self, value: int) -> None:
         contrast = clamp_contrast(value)
@@ -900,6 +933,12 @@ class MainWindow(QMainWindow):
 
     def clamp_freetext_font_size(self, value: int) -> int:
         return max(self.freetext_font_size_min, min(self.freetext_font_size_max, int(value)))
+
+    @property
+    def document_freetext_font_size(self):
+        from app.services.document_font_size import document_font_size
+
+        return document_font_size(self.recent_files, self.pdf_path, self.default_freetext_font_size)
 
     def update_recent_file(self, path: Path, page_index: int | None = None) -> None:
         self.document_controller.update_recent_file(path, page_index)
@@ -1124,7 +1163,7 @@ class MainWindow(QMainWindow):
             action.line_start,
             action.line_end,
             model,
-            self.default_freetext_font_size,
+            self.document_freetext_font_size,
         )
         return action.xref
 
@@ -1178,7 +1217,7 @@ class MainWindow(QMainWindow):
             corner,
             dx,
             dy,
-            self.default_freetext_font_size,
+            self.document_freetext_font_size,
         )
 
     def set_square_rect(self, annot: fitz.Annot, model: AnnotationModel, rect: fitz.Rect) -> None:
@@ -1189,7 +1228,7 @@ class MainWindow(QMainWindow):
     def set_freetext_rect(self, annot: fitz.Annot, model: AnnotationModel, rect: fitz.Rect) -> None:
         if self.doc is None:
             raise RuntimeError("No PDF is open.")
-        PdfAnnotationWriter(self.doc).set_freetext_rect(annot, model, rect, self.default_freetext_font_size)
+        PdfAnnotationWriter(self.doc).set_freetext_rect(annot, model, rect, self.document_freetext_font_size)
 
     def set_line_annotation_points(
         self,
@@ -1728,8 +1767,9 @@ class MainWindow(QMainWindow):
     def on_freetext_property_change(self, text: str, font_size: int, color: tuple[float, float, float]) -> None:
         self.annotation_controller.on_freetext_property_change(text, font_size, color)
 
-    def on_stroked_property_change(self, color: tuple[float, float, float], width: int) -> None:
-        self.annotation_controller.on_stroked_property_change(color, width)
+    def on_stroked_property_change(self, color: tuple[float, float, float], width: float,
+                                  opacity: float | None = None) -> None:
+        self.annotation_controller.on_stroked_property_change(color, width, opacity)
 
     def property_status_message(self, prefix: str) -> str:
         return self.annotation_controller.property_status_message(prefix)
@@ -1794,6 +1834,7 @@ class MainWindow(QMainWindow):
         exclude_terms: list[str] | None = None,
         exclude_mode: str = "or",
         scope: str = "current_page",
+        _page_index: int | None = None,
     ) -> None:
         if self.doc is None:
             if self.batch_freetext_widget is not None:
@@ -1803,7 +1844,7 @@ class MainWindow(QMainWindow):
         exclude_terms = [term.strip() for term in (exclude_terms or []) if term.strip()]
         if not include_terms and not exclude_terms:
             if self.batch_freetext_widget is not None:
-                self.batch_freetext_widget.set_message("Enter Including or Excluding text to find FreeText annotations.")
+                self.batch_freetext_widget.status_label.setText("Enter Including or Excluding text to find FreeText annotations.")
             return
 
         history_terms = ([input_box.text() for input_box in
@@ -1823,11 +1864,16 @@ class MainWindow(QMainWindow):
                     include_mode,
                     exclude_terms,
                     exclude_mode,
-                    current_page_index=self.page_index,
+                    current_page_index=self.page_index if _page_index is None else _page_index,
                     scope=scope,
                 )
             if self.batch_freetext_widget is not None:
                 self.batch_freetext_widget.set_results(matches, warnings)
+                from app.services.retained_search_results import history
+                history(self).commit("freetext", self.reading_workspace.active.document, self.batch_freetext_widget, matches,
+                                     dict(include_terms=include_terms, include_mode=include_mode,
+                                          exclude_terms=exclude_terms, exclude_mode=exclude_mode, scope=scope,
+                                          _page_index=self.page_index if _page_index is None else _page_index))
         except InvalidRegexError as exc:
             self.show_invalid_regex_error(exc)
             self.log_debug(f"Batch FreeText invalid regex: {exc}")
@@ -1844,6 +1890,15 @@ class MainWindow(QMainWindow):
         )
 
     def jump_to_batch_freetext_result(self, page_index: int, xref: int) -> None:
+        from app.services.retained_search_results import history
+        records = [r for r in self.batch_freetext_widget.results if (r.page_index, r.xref) == (page_index, xref)]
+        if not history(self).valid_freetext(self.reading_workspace.active.document, records):
+            return
+        current = self.annotation_model_map.get(self.selected_annotation_id)
+        if (current is not None and (current.page_index, current.xref) == (page_index, xref)
+                and (self.view_mode == "continuous" or self.page_index == page_index)):
+            self.canvas_controller.annotation_locator.show(current)
+            return
         if not self.annotation_controller.confirm_pending_props_text():
             return
         if self.doc is None:
@@ -1856,6 +1911,10 @@ class MainWindow(QMainWindow):
             self.update_current_recent_page()
             if found:
                 selected = self.select_continuous_annotation_by_xref(self.page_index, xref)
+                if selected:
+                    model = self.annotation_model_map.get(self.selected_annotation_id)
+                    if model is not None:
+                        self.canvas_controller.annotation_locator.show(model)
                 self.statusBar().showMessage(f"Jumped to FreeText result on page {self.page_index + 1}.")
                 self.log_debug(
                     "Batch FreeText jumped in continuous view: "
@@ -1873,6 +1932,9 @@ class MainWindow(QMainWindow):
         self.update_current_recent_page()
         selected = self.select_annotation_by_xref(xref, render_page=False)
         if selected:
+            model = self.annotation_model_map.get(self.selected_annotation_id)
+            if model is not None:
+                self.canvas_controller.annotation_locator.show(model)
             self.statusBar().showMessage(f"Jumped to FreeText result on page {self.page_index + 1}.")
             self.log_debug(f"Batch FreeText jumped: page={self.page_index + 1} xref={xref}")
         else:
@@ -2158,6 +2220,9 @@ class MainWindow(QMainWindow):
         return self.batch_freetext_widget.current_exclude_keyword().strip()
 
     def apply_batch_freetext_text_change(self, results: list[FreeTextMatch], transform, label: str) -> int:
+        from app.services.retained_search_results import history
+        if not history(self).valid_freetext(self.reading_workspace.active.document, results, editing=True):
+            return 0
         if self.doc is None:
             return 0
         keyword = self.batch_freetext_keyword()
@@ -2197,7 +2262,7 @@ class MainWindow(QMainWindow):
                     continue
                 if text_affects_anchor_data(model.text, new_text):
                     self.mark_navigation_anchors_dirty()
-                font_size = self.clamp_freetext_font_size(int(round(model.font_size or self.default_freetext_font_size)))
+                font_size = self.clamp_freetext_font_size(int(round(model.font_size or self.document_freetext_font_size)))
                 color_name = self.annotation_controller.color_name_for_tuple(model.color)
                 color = ANNOTATION_COLORS[color_name]
                 self.annotation_controller.update_freetext_annotation_clean_appearance_on_page(
@@ -2227,6 +2292,9 @@ class MainWindow(QMainWindow):
         return sorted(unique.values(), key=lambda item: (item.page_index, item.xref), reverse=True)
 
     def apply_batch_freetext_annotation_delete(self, results: list[FreeTextMatch], label: str) -> int:
+        from app.services.retained_search_results import history
+        if not history(self).valid_freetext(self.reading_workspace.active.document, results, editing=True):
+            return 0
         if self.doc is None:
             return 0
 
@@ -2271,14 +2339,6 @@ class MainWindow(QMainWindow):
         self.canvas_controller.refresh_after_batch_annotation_change(preserve_selection=True)
         self.refresh_properties_panel()
         self.statusBar().showMessage(f"{status_message} Use Save to persist.")
-        if self.batch_freetext_widget is not None:
-            self.find_batch_freetext(
-                self.batch_freetext_widget.current_include_conditions(),
-                self.batch_freetext_widget.current_include_mode(),
-                self.batch_freetext_widget.current_exclude_terms(),
-                self.batch_freetext_widget.current_exclude_mode(),
-                self.batch_freetext_widget.current_scope(),
-            )
 
     def finish_batch_freetext_annotation_delete(self, deleted: int, status_message: str) -> None:
         if deleted <= 0:
@@ -2291,14 +2351,6 @@ class MainWindow(QMainWindow):
         self.refresh_annotations_table()
         self.refresh_properties_panel()
         self.statusBar().showMessage(f"{status_message} Use Save to persist.")
-        if self.batch_freetext_widget is not None:
-            self.find_batch_freetext(
-                self.batch_freetext_widget.current_include_conditions(),
-                self.batch_freetext_widget.current_include_mode(),
-                self.batch_freetext_widget.current_exclude_terms(),
-                self.batch_freetext_widget.current_exclude_mode(),
-                self.batch_freetext_widget.current_scope(),
-            )
 
     def rect_text(self, rect: fitz.Rect) -> str:
         return self.annotation_controller.rect_text(rect)
@@ -2341,7 +2393,7 @@ class MainWindow(QMainWindow):
             text=text,
             width=width,
             height=height,
-            font_size=font_size or self.default_freetext_font_size,
+            font_size=font_size or self.document_freetext_font_size,
             select_all=select_all,
             stable_edit_mode=stable_edit_mode,
             max_height=max_height,
@@ -2350,7 +2402,7 @@ class MainWindow(QMainWindow):
         self.update_actions()
 
     def default_inline_freetext_editor_height(self, font_size: int | None = None) -> float:
-        size = font_size or self.default_freetext_font_size
+        size = font_size or self.document_freetext_font_size
         font_px = max(1, int(round(size * self.zoom)))
         return float(max(14, ceil(font_px + 2)))
 
@@ -2416,7 +2468,7 @@ class MainWindow(QMainWindow):
             return False
 
         rect = self.scene_rect(model.rect)
-        font_size = int(model.font_size or self.default_freetext_font_size)
+        font_size = int(model.font_size or self.document_freetext_font_size)
         page_rect = self.page_item.boundingRect()
         self.hide_inline_freetext_overlay(model.id)
         self.begin_inline_freetext_editor(
@@ -2461,7 +2513,7 @@ class MainWindow(QMainWindow):
             scene_size = self.tight_new_freetext_scene_size(
                 text,
                 scene_size,
-                self.default_freetext_font_size,
+                self.document_freetext_font_size,
             )
             scene_rect = QRectF(scene_pos, scene_size)
             if self.view_mode == "continuous" and edit_page_index is not None:
@@ -2474,7 +2526,7 @@ class MainWindow(QMainWindow):
                     self.doc[edit_page_index],
                     rect,
                     text,
-                    self.default_freetext_font_size,
+                    self.document_freetext_font_size,
                     (1, 0, 0),
                     self.use_foxit_freetext,
                 )
@@ -2563,7 +2615,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"FreeText unchanged xref={model.xref}.")
             return
         try:
-            font_size = int(model.font_size or self.default_freetext_font_size)
+            font_size = int(model.font_size or self.document_freetext_font_size)
             color = model.color or (1, 0, 0)
             scene_size = self.tight_new_freetext_scene_size(text, scene_size, font_size)
             scene_rect = QRectF(scene_pos, scene_size)
@@ -2988,13 +3040,34 @@ def resource_path(relative_path: str) -> Path:
 def main() -> int:
     set_windows_app_user_model_id()
     app = QApplication(sys.argv)
+    from app.services.external_open import InstanceBroker, command_line_paths
+    from app.controllers.external_open_controller import ExternalOpenController
+
+    broker = InstanceBroker(app)
+    try:
+        paths = command_line_paths(app.arguments()[1:])
+        if not broker.start_or_forward(paths):
+            return 0
+    except Exception as exc:
+        broker.shutdown()
+        QMessageBox.critical(None, "PDF Note Reader", str(exc))
+        return 1
+    app.aboutToQuit.connect(broker.shutdown)
     icon_path = resource_path("assets/app_icon.ico")
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
-    window = MainWindow()
+    try:
+        window = MainWindow()
+    except Exception:
+        broker.shutdown()
+        raise
+    window.external_open_controller = ExternalOpenController(window)
+    broker.open_requested.connect(window.external_open_controller.enqueue)
     if icon_path.exists():
         window.setWindowIcon(QIcon(str(icon_path)))
     window.showMaximized()
+    if paths:
+        QTimer.singleShot(0, lambda: window.external_open_controller.enqueue(paths))
     return app.exec()
 
 

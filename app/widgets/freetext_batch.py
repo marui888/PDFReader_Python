@@ -223,7 +223,7 @@ class FreeTextBatchWidget(QWidget):
             checkbox.toggled.connect(lambda checked, item_index=index: self.on_include_regex_toggled(item_index, checked))
         self.replace_regex_checkbox.toggled.connect(self.on_replace_regex_toggled)
         self.replace_target_input.textEdited.connect(self.mark_replace_target_touched)
-        self.table.itemDoubleClicked.connect(lambda _item: self.emit_result_activated())
+        self.table.itemClicked.connect(lambda _item: self.emit_result_activated())
         self.replace_selected_button.clicked.connect(self.emit_replace_selected)
         self.replace_all_button.clicked.connect(self.emit_replace_all)
         self.replace_preview_button.clicked.connect(self.emit_replace_preview)

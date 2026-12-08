@@ -283,6 +283,33 @@ def bare_participle_fragment(participle, noun, sentence):
             and not any(t.i != participle.i and t.pos_ in ("VERB", "AUX") for t in sentence))
 
 
+def misparsed_pp_conj(participle, noun, sentence):
+    """Bounded repair for 'are given on the pages indicated', not coordination."""
+    if (participle.dep_ != "conj" or participle.tag_ not in {"VBD", "VBN"}
+            or noun.dep_ != "pobj" or noun.head.pos_ != "ADP"
+            or nearest_nominal(participle, sentence) != noun
+            or own_auxiliaries(participle) or has_clause_subject(participle)):
+        return False
+    governor = participle.head
+    if (governor.pos_ not in {"VERB", "AUX"} or not sentence.start <= governor.i < noun.i
+            or not has_clause_subject(governor)
+            or not (governor.tag_ in {"VBD", "VBP", "VBZ", "MD"}
+                    or any(t.tag_ in {"VBD", "VBP", "VBZ", "MD"} for t in own_auxiliaries(governor)))):
+        return False
+    # The intervening PP must belong to this earlier predicate. Do not borrow
+    # evidence from a different clause elsewhere in the sentence.
+    node, seen = noun.head, set()
+    while node != governor:
+        if node.i in seen or node.pos_ not in NOMINAL_POS | {"ADP", "DET", "ADJ"}:
+            return False
+        seen.add(node.i)
+        node = node.head
+    if any(t.dep_ == "cc" or t.lower_ in {"and", "or", "but", "nor", "yet"}
+           for t in sentence.doc[governor.i + 1:participle.i]):
+        return False
+    return True
+
+
 def find_postnominal_participles(sentence, describe_token):
     hits = []
     for participle in sentence:
@@ -339,6 +366,11 @@ def find_postnominal_participles(sentence, describe_token):
             method = "supplementary"
             reason = ("Adjacent nominal is a preposition's object; a separate explicit finite clause exists; "
                       "the participle has no own subject or finite auxiliary. Parser tag/relation may be wrong.")
+        elif not nominal_is_subject and misparsed_pp_conj(participle, noun, sentence):
+            method = "supplementary"
+            reason = ("Terminal participle immediately follows a preposition's nominal object; "
+                      "its apparent conjunct governor is an earlier explicit finite predicate owning that PP. "
+                      "No own subject/auxiliary or coordinating marker supports a real conjunct predicate.")
         elif stranded is not None and nearest_nominal(participle, sentence) == noun:
             method = "supplementary"
             reason = ("Stranded preposition after participle, in a noun-phrase fragment or before a separate copula. "

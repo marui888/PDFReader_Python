@@ -1,71 +1,115 @@
 {
   "default_freetext_font_size": 7,
   "default_highlight_color": [
-    0.0,
-    0.65,
+    1.0,
+    1.0,
     0.0
   ],
   "default_highlight_opacity": 0.3,
   "extract_highlight_text_on_reindex": true,
-  "freetext_font_size_min": 7,
+  "freetext_font_size_min": 4,
   "freetext_font_size_max": 31,
   "quick_audit_detailed": true,
   "qpdf_bin_dir": "D:\\tools\\qpdf-12.3.2-msvc64\\bin",
   "recent_files": [
     {
-      "path": "C:\\PDFReader_Python\\pdfdoc\\Steve Jobs (2011, Simon & Schuster) Walter Isaacson \u8f6c\u5316\u7248 _JOM.pdf",
-      "last_page_index": 435,
-      "last_opened_at": "2026-11-11T22:42:25+08:00"
+      "path": "F:\\books English\\Cohesion in English (M. A. K. HALLIDAY  RUQAIYA HASAN) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "last_page_index": 18,
+      "last_opened_at": "2026-12-08T10:16:12+08:00",
+      "freetext_font_size": 6.0
     },
     {
-      "path": "C:\\PDFReader_Python\\pdfdoc\\Bill Gates - Source Code_ My Beginnings-Penguin (2025) _JOM.pdf",
-      "last_page_index": 211,
-      "last_opened_at": "2026-11-11T21:53:23+08:00"
+      "path": "F:\\__English \u539f\u7248\u6587\u7ae0\u6587\u732e\\MILITARY-AND-SECURITY-DEVELOPMENTS-INVOLVING-THE-PEOPLES-REPUBLIC-OF-CHINA \u7f8e\u56fd\u56fd\u9632\u90e82025\u5e74\u5ea6_\u6d89\u534e\u519b\u4e8b\u4e0e\u5b89\u5168\u53d1\u5c55\u62a5\u544a.pdf",
+      "last_page_index": 17,
+      "last_opened_at": "2026-12-08T04:21:33+08:00"
     },
     {
-      "path": "F:\\books English\\The Grammar of the English Verb Phrase. Volume 1 The Grammar of the English Tense System A Comprehensive Analysis (Susan Reed Bert Cappelle)_JOM.pdf",
-      "last_page_index": 46,
-      "last_opened_at": "2026-11-11T14:46:46+08:00"
+      "path": "C:\\Users\\jorda\\Desktop\\Books\\It works  the famous little red book that makes your dreams come true (Jarrett, R. H. (Roy Herbert)) Wait.pdf",
+      "last_page_index": 6,
+      "last_opened_at": "2026-12-08T04:21:32+08:00"
+    },
+    {
+      "path": "F:\\books English\\Precalculus Graphical, Numerical, Algebraic (Franklin Demana, Bert K. Waits etc.) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "last_page_index": 225,
+      "last_opened_at": "2026-12-08T04:13:45+08:00"
+    },
+    {
+      "path": "F:\\books English\\The Language of Composition Reading, Writing, Rhetoric (Renee H. Shea) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "last_page_index": 3,
+      "last_opened_at": "2026-12-07T15:20:23+08:00"
     },
     {
       "path": "F:\\books English\\Tense In English_ Its Structure And Use In Discourse -- Renaat Declerck_JOM.pdf",
-      "last_page_index": 228,
-      "last_opened_at": "2026-11-11T00:24:13+08:00"
+      "last_page_index": 13,
+      "last_opened_at": "2026-12-07T15:20:17+08:00"
+    },
+    {
+      "path": "F:\\books English\\The Cambridge Grammar of the English Language (Rodney Huddleston, Geoffrey K. Pullum) 9th printing in 2016_JOM.pdf",
+      "last_page_index": 16,
+      "last_opened_at": "2026-12-07T15:20:08+08:00"
     },
     {
       "path": "F:\\books English\\Conditionals_ A Comprehensive Empirical Analysis (Topics in -- Declerck, Renaat ;Reed, Susan_JOM.pdf",
-      "last_page_index": 3,
-      "last_opened_at": "2026-11-11T00:24:12+08:00"
+      "last_page_index": 118,
+      "last_opened_at": "2026-12-07T15:05:28+08:00"
     },
     {
-      "path": "F:\\books English\\The Parameter of Aspect (Studies in Linguistics and Philosophy) 2nd-- Carlota S_ Smith 1991.pdf",
-      "last_page_index": 219,
-      "last_opened_at": "2026-11-10T12:07:58+08:00"
-    },
-    {
-      "path": "F:\\books English\\When-clauses and temporal structure (Declerck, Renaat) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
-      "last_page_index": 52,
-      "last_opened_at": "2026-11-09T21:56:58+08:00"
-    },
-    {
-      "path": "F:\\books English\\The Tense System in English Relative Clauses_ A Corpus-Based -- Ilse Depraetere_JOM.pdf",
-      "last_page_index": 24,
-      "last_opened_at": "2026-11-08T17:53:18+08:00"
-    },
-    {
-      "path": "F:\\books English\\Past participles as modifiers in the English noun phrase \u8bba\u6587_JOM.pdf",
-      "last_page_index": 79,
-      "last_opened_at": "2026-11-08T17:53:04+08:00"
-    },
-    {
-      "path": "F:\\books English\\Participial_relative_clauses_Petra_Sleeman_Oxford_Encyclopedia_revised_version \u8bba\u6587.pdf",
+      "path": "C:\\Users\\jorda\\Desktop\\Books\\The ancient Chinese (Schomp, Virginia) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
       "last_page_index": 0,
-      "last_opened_at": "2026-11-08T17:53:04+08:00"
+      "last_opened_at": "2026-12-07T15:02:50+08:00"
+    },
+    {
+      "path": "F:\\books English\\The sentence in written English (Rodney D. Huddleston) 1971.pdf",
+      "last_page_index": 2,
+      "last_opened_at": "2026-12-07T14:13:51+08:00"
+    },
+    {
+      "path": "F:\\books English\\Aspect  an introduction to the study of verbal aspect and related problems (Comrie, Bernard)_JOM.pdf",
+      "last_page_index": 48,
+      "last_opened_at": "2026-12-07T08:48:07+08:00"
+    },
+    {
+      "path": "F:\\books English\\The Grammar of the English Verb Phrase. Volume 1 The Grammar of the English Tense System A Comprehensive Analysis (Susan Reed Bert Cappelle)_JOM.pdf",
+      "last_page_index": 632,
+      "last_opened_at": "2026-12-07T08:47:17+08:00"
+    },
+    {
+      "path": "F:\\books English\\Cleft and Pseudo-Cleft Constructions in English (Theoretical Linguistics) (Peter C Collins) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "last_page_index": 72,
+      "last_opened_at": "2026-12-07T08:36:20+08:00"
+    },
+    {
+      "path": "F:\\books English\\When-clauses and temporal structure (Declerck, Renaat) (z-library.sk, 1lib.sk, z-lib.sk)_JOM.pdf",
+      "last_page_index": 270,
+      "last_opened_at": "2026-12-05T23:19:54+08:00"
+    },
+    {
+      "path": "C:\\Users\\jorda\\Desktop\\Books\\A Little History of the World (E. H. Gombrich) (z-library.sk, 1lib.sk, z-lib.sk) Wait.pdf",
+      "last_page_index": 7,
+      "last_opened_at": "2026-12-04T10:42:35+08:00"
+    },
+    {
+      "path": "F:\\books English\\Information status and noncanonical word order in English (Betty J. Birner, Gregory L. Ward) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "last_page_index": 168,
+      "last_opened_at": "2026-12-04T10:40:15+08:00"
+    },
+    {
+      "path": "F:\\books English\\English Syntax and Argumentation -- Bas Aarts -- 2024_JOM.pdf",
+      "last_page_index": 278,
+      "last_opened_at": "2026-12-02T01:07:05+08:00"
+    },
+    {
+      "path": "F:\\books English\\Bill Gates - Source Code_ My Beginnings-Penguin (2025) _JOM.pdf",
+      "last_page_index": 125,
+      "last_opened_at": "2026-11-29T21:42:12+08:00"
     }
   ],
   "recent_directories": [
-    "C:\\PDFReader_Python\\pdfdoc",
     "F:\\books English",
+    "F:\\__English \u539f\u7248\u6587\u7ae0\u6587\u732e",
+    "C:\\Users\\jorda\\Desktop\\Books",
+    "C:\\Users\\jorda\\Desktop\\English\\\u82f1\u8bed\u5b66\u4e60\u7b14\u8bb0 HP\u7b14\u8bb0\u672c",
+    "C:\\PDFReader_Python\\pdfdoc",
     "C:\\Users\\jorda\\Desktop\\English\\\u82f1\u8bed\u5b66\u4e60\u7b14\u8bb0 HP\u7b14\u8bb0\u672c\\20251121\u6574\u7406\u7684AI\u82f1\u8bed\u5bf9\u8bdd\u7b14\u8bb0",
     "C:\\tmp\u7b14\u8bb0\\tmpPDF\u6587\u672c\u7b14\u8bb0"
   ],
@@ -74,6 +118,51 @@
     "D:\\prj_PDFReader\\search_rules\\advanced-search-rule.json"
   ],
   "recent_index_sources": [
+    {
+      "path": "F:\\books English\\The Tense System in English Relative Clauses_ A Corpus-Based -- Ilse Depraetere_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\Conditionals_ A Comprehensive Empirical Analysis (Topics in -- Declerck, Renaat ;Reed, Susan_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\When-clauses and temporal structure (Declerck, Renaat) (z-library.sk, 1lib.sk, z-lib.sk)_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\Tense In English_ Its Structure And Use In Discourse -- Renaat Declerck_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\The Grammar of the English Verb Phrase. Volume 1 The Grammar of the English Tense System A Comprehensive Analysis (Susan Reed Bert Cappelle)_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\Aspect  an introduction to the study of verbal aspect and related problems (Comrie, Bernard)_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\A comprehensive grammar of the English language (Randolph Quirk et al) \u6717\u6587\u82f1\u8bed\u8bed\u6cd5\u5927\u5168 en _JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\English Syntax and Argumentation -- Bas Aarts -- 2024_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
+    {
+      "path": "F:\\books English\\The Cambridge Grammar of the English Language (Rodney Huddleston, Geoffrey K. Pullum) 9th printing in 2016_JOM.pdf",
+      "kind": "file",
+      "recursive": false
+    },
     {
       "path": "C:\\PDFReader_Python\\pdfdoc\\Walter Isaacson - Elon Musk-Simon & Schuster (2024) \u8f6c\u5316\u7248 _JOM.pdf",
       "kind": "file",
@@ -116,46 +205,61 @@
     }
   ],
   "recent_search_terms": [
-    "entered",
-    "As he entered",
-    "As",
-    "As he enter",
-    "As he",
-    "as",
-    "\u7528\u6cd5",
-    "\u987a\u5e8f",
-    "\u4e00\u5f62",
-    "aph",
-    "//mr",
-    "\u5355\u8eab\u72d7",
-    "have\u7684\u7528\u6cd5",
-    "than\u7684\u7528\u6cd5",
-    "\u4ecb\u8bcd",
-    "\u8868",
-    "\u8868\u8bed",
-    "En",
-    "\u9002\u5408",
-    "\u65f6\u5019",
-    "\u4ece\u53e5",
-    "less",
-    "\u8868\u8fbe",
-    "V",
-    "\u8ba9\u6b65",
-    "\u540c\u4f4d\u8bed",
-    "\u65f6\u6001",
-    "\u7c7b\u4e0d\u5b9a\u5f0f",
+    "made of",
+    "use was made",
+    "use was make",
+    "use was",
+    "//mr???",
+    "//mr??",
+    "before",
+    "//mr??\uff1f",
+    "\u65f6\u6001\u642d\u914d",
     "//mr!!!",
-    "\u4e0d\u5b9a\u5f0f",
-    "\u7b2c\u4e09\u7c7b",
-    "\u7b2c\u56db\u7c7b",
-    "\u7c7b",
-    "\u865a\u62df\u8bed\u6c14",
+    "\u76f8\u89c1",
+    "before\u7684\u7528\u6cd5",
+    "some time",
+    "\u8fd9\u91cc\u7684 some time \u8fd8\u662f\u6307\u65f6\u95f4\u70b9",
+    "\u65f6\u6001",
+    "when\u7684\u7528\u6cd5",
     "//mr!!",
-    "\u53e5\u578b\u53e5\u5f0f"
+    "underlining",
+    "since\u7684\u7528\u6cd5",
+    "\u77e5\u8bc6\u70b9",
+    "\u590d\u6307",
+    "so\u7684\u7528\u6cd5",
+    "\u91cd\u590d",
+    "cleft",
+    "clef",
+    "pages indicated",
+    "leaving her caught up",
+    "so much",
+    "\u5f62\u5408\u610f\u5408",
+    "Wait",
+    "as would",
+    "as will",
+    "as are",
+    "as was",
+    "as is",
+    "as were",
+    "than are",
+    "than was",
+    "than is",
+    "than were",
+    "\u8f6c\u79fb",
+    "\u7701\u7565",
+    "that\u7684\u7528\u6cd5",
+    "that which",
+    "that",
+    "As with",
+    "as with",
+    "\u4e0d\u8c0b\u800c\u5408",
+    "narrative when-clause",
+    "narrative"
   ],
   "save_incremental_safety_default": false,
   "confirm_before_save_incrementally": false,
   "anchor_page_basis": "book",
+  "enable_anchoring": false,
   "search_page_size": 400,
   "page_jump_step": 5,
   "ui_contrast": 90,
@@ -163,16 +267,19 @@
     "highlight_color_1": "Alt+Shift+A",
     "highlight_color_2": "Alt+Shift+S",
     "highlight_color_3": "Alt+Shift+D",
-    "highlight_color_4": "Alt+Shift+Z",
-    "highlight_color_5": "Alt+Shift+X",
-    "highlight_color_6": "Alt+Shift+C",
+    "highlight_color_4": "Alt+Shift+F",
+    "highlight_color_5": "Alt+Shift+Q",
+    "highlight_color_6": "Alt+Shift+W",
+    "highlight_color_7": "Alt+Shift+E",
+    "highlight_color_8": "Alt+Shift+R",
     "tool_square": "Alt+G",
     "tool_arrow": "Alt+R",
     "tool_highlight": "Alt+S",
     "tool_freetext": "Alt+F",
     "tool_text": "Alt+T",
+    "toggle_sync_vertical": "Ctrl+N",
     "freetext_edit_apply": "F2",
-    "freetext_segmented_prefix": "Ctrl+B",
+    "freetext_segmented_prefix": "F4",
     "freetext_ahk_1": "Ctrl+Alt+F1",
     "freetext_auto_fit": "Alt+A",
     "freetext_auto_fit_one_line": "",

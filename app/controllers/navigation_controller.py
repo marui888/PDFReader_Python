@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.services.save_performance import save_stage
 
 from app.main_window import dialogs as main_window_dialogs
 from app.main_window import docks as main_window_docks
@@ -25,6 +26,7 @@ class NavigationController:
         window = self.window
         if window.navigation_widget is None:
             return
+        window.navigation_widget.set_anchoring_enabled(getattr(window, "enable_anchoring", False))
         if window.doc is None:
             window.navigation_widget.clear_bookmarks()
             window.navigation_widget.clear_anchors()
@@ -35,8 +37,13 @@ class NavigationController:
             window.navigation_widget.set_anchor_dirty(False)
             return
         try:
-            window.navigation_widget.set_bookmarks(window.doc.get_toc(simple=True))
+            with save_stage("navigation_bookmarks"):
+                window.navigation_widget.set_bookmarks(window.doc.get_toc(simple=True))
             window.navigation_widget.set_anchor_page_basis(window.anchor_page_basis)
+            if not getattr(window, "enable_anchoring", False):
+                window.navigation_anchor_doc_id = None
+                window.navigation_anchor_dirty = False
+                return
             doc_id = id(window.doc)
             anchor_data = window.state.navigation.anchor_cache.get(doc_id)
             manual_refresh_required = (
@@ -50,7 +57,8 @@ class NavigationController:
                 window.navigation_widget.set_anchor_insert_enabled(self.can_insert_anchor_reference())
                 return
             if anchor_data is None:
-                anchor_data = scan_document_anchor_data(window.doc, window.anchor_page_basis)
+                with save_stage("navigation_anchor_scan", pages=len(window.doc)):
+                    anchor_data = scan_document_anchor_data(window.doc, window.anchor_page_basis)
                 window.state.navigation.anchor_cache[doc_id] = anchor_data
                 window.log_debug(
                     f"Navigation anchors scanned: file={window.pdf_path} anchors={len(anchor_data.anchors)}"
@@ -62,7 +70,8 @@ class NavigationController:
             # this document. Render/save invalidation alone is not a user edit.
             window.navigation_anchor_dirty = manual_refresh_required
             if window.navigation_anchor_doc_id != doc_id:
-                window.navigation_widget.set_anchors(anchor_data.anchors, anchor_data.references_by_anchor)
+                with save_stage("navigation_anchor_ui", anchors=len(anchor_data.anchors)):
+                    window.navigation_widget.set_anchors(anchor_data.anchors, anchor_data.references_by_anchor)
                 window.navigation_anchor_doc_id = doc_id
             window.navigation_widget.set_anchor_dirty(window.navigation_anchor_dirty)
             window.navigation_widget.set_anchor_insert_enabled(self.can_insert_anchor_reference())
@@ -76,7 +85,7 @@ class NavigationController:
 
     def refresh_navigation_anchors(self) -> None:
         window = self.window
-        if window.doc is None:
+        if not getattr(window, "enable_anchoring", False) or window.doc is None:
             return
         doc_id = id(window.doc)
         window.state.navigation.anchor_cache.pop(doc_id, None)
@@ -121,7 +130,7 @@ class NavigationController:
 
     def go_to_anchor(self, page_index: int, xref: int) -> None:
         window = self.window
-        if window.doc is None:
+        if not getattr(window, "enable_anchoring", False) or window.doc is None:
             return
         if not window.annotation_controller.confirm_pending_props_text():
             return
@@ -148,11 +157,15 @@ class NavigationController:
         window.save_active_session_state()
 
     def can_insert_anchor_reference(self) -> bool:
+        if not getattr(self.window, "enable_anchoring", False):
+            return False
         model = self.selected_freetext_model()
         return model is not None
 
     def insert_anchor_reference(self, reference: str) -> None:
         window = self.window
+        if not getattr(window, "enable_anchoring", False):
+            return
         if getattr(window, "view_mode", "single") == "continuous":
             main_window_dialogs.show_information(window, "Insert Ref", "Switch to Single Page to edit annotations.")
             return
@@ -179,6 +192,8 @@ class NavigationController:
         return model
 
     def add_serial_number_to_selected_freetext(self) -> None:
+        if not getattr(self.window, "enable_anchoring", False):
+            return
         model = self.selected_freetext_model()
         if model is None:
             main_window_dialogs.show_information(self.window, "Add Serial Number", "Select a FreeText annotation first.")
@@ -191,6 +206,8 @@ class NavigationController:
         self.update_selected_freetext_text(model, text, "Added serial number")
 
     def remove_serial_number_from_selected_freetext(self) -> None:
+        if not getattr(self.window, "enable_anchoring", False):
+            return
         model = self.selected_freetext_model()
         if model is None:
             main_window_dialogs.show_information(self.window, "Remove Serial Number", "Select a FreeText annotation first.")
@@ -235,7 +252,7 @@ class NavigationController:
             window.update_freetext_annotation(
                 model,
                 text,
-                int(round(model.font_size or window.default_freetext_font_size)),
+                int(round(model.font_size or window.document_freetext_font_size)),
                 model.color or (1, 0, 0),
             )
             window.mark_dirty()
@@ -253,7 +270,7 @@ class NavigationController:
 
     def go_to_anchor_reference_by_name(self, reference: str) -> None:
         window = self.window
-        if window.doc is None:
+        if not getattr(window, "enable_anchoring", False) or window.doc is None:
             return
         result = resolve_anchor_reference(window.doc, reference, window.anchor_page_basis)
         if result is not None:
@@ -264,3 +281,13 @@ class NavigationController:
             self.go_to_anchor(result.anchor.page_index, result.anchor.xref)
             return
         main_window_dialogs.show_warning(window, "Go to Ref", f"Anchor not found: {reference}")
+
+    def anchoring_setting_changed(self) -> None:
+        host = getattr(self.window, "host_window", self.window)
+        for pane in host.reading_workspace.panes:
+            pane.state.navigation.anchor_cache.clear()
+            pane.navigation_anchor_doc_id = None
+            pane.navigation_anchor_dirty = False
+            pane.navigation_anchor_manual_refresh_required = False
+            pane.navigation_anchor_manual_refresh_doc_id = None
+        self.refresh_navigation()

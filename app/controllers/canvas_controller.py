@@ -559,7 +559,7 @@ class CanvasController:
         renderer = AnnotationItemRenderer(
             window.scene,
             window.zoom,
-            window.default_freetext_font_size,
+            window.document_freetext_font_size,
             window.default_highlight_opacity,
             register_readonly_item,
             register_readonly_hit_item,
@@ -828,7 +828,7 @@ class CanvasController:
         renderer = AnnotationItemRenderer(
             window.scene,
             window.zoom,
-            window.default_freetext_font_size,
+            window.document_freetext_font_size,
             window.default_highlight_opacity,
             self.add_annotation_item,
             self.add_hit_item,

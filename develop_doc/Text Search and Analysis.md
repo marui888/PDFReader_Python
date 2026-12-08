@@ -1,6 +1,6 @@
-# Text Search and Analysis
+# Full Text Search
 
-Open **View → Text Search and Analysis**. On its first opening, the dock is
+Open **View → Full Text Search**. On its first opening, the dock is
 tabified with Annotations. Drag its title to split the docks or float it.
 
 The tabs are Text, Syntax and Test; first opening selects Syntax. Text contains

@@ -7,6 +7,7 @@ import pymupdf as fitz
 
 from app.services.all_annotations_worker import file_version
 from app.services.pdf_text_search import TextSearchWorker, compile_conditions
+from app.services.retained_search_results import history
 
 
 class TextSearchController(QObject):
@@ -22,6 +23,9 @@ class TextSearchController(QObject):
         self.job_native_id = None
         self.cancelled = False
         self.last_text_location_key = None
+        self.result_key = "text"
+        self.pending_records = []
+        self.pending_query = {}
 
     def bind(self, view):
         self.view = view
@@ -51,8 +55,15 @@ class TextSearchController(QObject):
             return
         self.cancel()
         self.stop_markers()
+        changed_owner = owner is not self.owner
         self.owner, self.native_id = owner, native_id
-        self.view.clear_results()
+        entry = history(self.window).get(self.result_key, owner)
+        if changed_owner or entry is None:
+            self.view.clear_results()
+            if entry is not None:
+                self.view.model.append(entry.records)
+        history(self.window).hide(self.view)
+        history(self.window).show(self.result_key, owner)
         try:
             self.version = file_version(owner.path) if owner is not None else None
         except OSError:
@@ -61,7 +72,7 @@ class TextSearchController(QObject):
         self.view.find_button.setEnabled(owner is not None and self.worker is None)
 
     @Slot()
-    def find(self):
+    def find(self, query=None):
         self.refresh_context()
         if self.owner is None or self.worker is not None:
             return
@@ -73,7 +84,7 @@ class TextSearchController(QObject):
             pane.inline_freetext_editor.accept_current()
         if document is not self.active_document():
             return
-        conditions = self.view.conditions()
+        conditions = query["conditions"] if query is not None else self.view.conditions()
         try:
             compile_conditions(conditions)
         except (ValueError, re.error) as exc:
@@ -96,12 +107,18 @@ class TextSearchController(QObject):
             QMessageBox.warning(self.window, "Text Search", str(exc))
             return
         pages = [pane.page_index] if self.view.scope.currentData() == "current_page" else None
+        if query is not None:
+            pages = query["pages"]
+        mode = query["mode"] if query is not None else self.view.include_mode_combo.currentData()
+        self.pending_query = dict(conditions=conditions, pages=pages, mode=mode)
+        self.pending_records = []
         self.stop_markers()
-        self.view.clear_results()
+        if not history(self.window).has(self.result_key, document):
+            self.view.clear_results()
         self.view.status.setText(f"Searching {document.path.name}" + (f" — page {pages[0] + 1}" if pages else " — Document"))
         self.view.set_busy(True)
         self.job_owner, self.job_native_id, self.cancelled = document, id(document.doc), False
-        worker = self.worker = TextSearchWorker(document.path, conditions, self.view.include_mode_combo.currentData(),
+        worker = self.worker = TextSearchWorker(document.path, conditions, mode,
                                                 pages, self, version=self.version)
         worker.batch.connect(self.receive_batch)
         worker.progress.connect(self.progress)
@@ -119,7 +136,7 @@ class TextSearchController(QObject):
     @Slot(object)
     def receive_batch(self, records):
         if self.valid_job():
-            self.view.model.append(records)
+            self.pending_records.extend(records)
 
     @Slot(int, int, int)
     def progress(self, page, total, results):
@@ -132,6 +149,9 @@ class TextSearchController(QObject):
     def completed(self, result):
         if not self.valid_job():
             return
+        self.view.clear_results()
+        self.view.model.append(self.pending_records)
+        history(self.window).commit(self.result_key, self.owner, self.view, self.pending_records, self.pending_query)
         if result["text_pages"] == 0:
             self.view.status.setText("No extractable body text in the searched pages. Image-only pages require OCR; OCR is not included.")
         else:
@@ -140,13 +160,15 @@ class TextSearchController(QObject):
     @Slot(str)
     def failed(self, error):
         if self.valid_job():
-            self.view.clear_results()
+            if not history(self.window).has(self.result_key, self.owner):
+                self.view.clear_results()
             self.view.status.setText("Search failed: " + error)
             self.window.log_debug("Text Search: " + error)
 
     @Slot()
     def finished(self):
         worker = self.worker
+        self.pending_records = []
         self.worker, self.job_owner, self.job_native_id = None, None, None
         if worker is not None:
             worker.deleteLater()
@@ -161,7 +183,8 @@ class TextSearchController(QObject):
             self.worker.requestInterruption()
             if self.view is not None:
                 self.view.status.setText("Search cancelled. Click Find to search again.")
-                self.view.clear_results()
+                if not history(self.window).has(self.result_key, self.owner):
+                    self.view.clear_results()
 
     def before_save(self, document):
         if self.job_owner is document and self.worker is not None:
@@ -169,8 +192,6 @@ class TextSearchController(QObject):
             self.worker.wait(2500)
         if document is self.owner and self.view is not None:
             self.stop_markers()
-            self.view.clear_results()
-            self.view.status.setText("Document save/reopen requested. Click Find to search again.")
 
     def after_save(self, document):
         if document is self.owner:
@@ -184,17 +205,21 @@ class TextSearchController(QObject):
         if document is None or document.doc is None:
             return
         document.doc._pdfreader_text_search_body_changed = True
+        history(self.window).note_mutation(document, body=True)
         if document is self.owner:
             self.cancel()
             self.stop_markers()
             if self.view is not None:
-                self.view.clear_results()
+                if not history(self.window).has(self.result_key, document):
+                    self.view.clear_results()
                 self.view.status.setText("Body text changed. Save the PDF before searching again.")
 
     @Slot(object)
     def select_record(self, record):
         if (record is None or self.owner is None or self.owner is not self.active_document()
                 or self.owner.doc is None or self.owner.doc.is_closed or id(self.owner.doc) != self.native_id):
+            return
+        if not history(self.window).valid_text_location(getattr(self, "result_key", "text"), self.owner):
             return
         pane = self.window.reading_workspace.active
         if pane.body_text_controller.enabled:

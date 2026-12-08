@@ -19,9 +19,10 @@ from PySide6.QtWidgets import (
 
 from app.services.keyword_repository import KeywordGroup
 from app.widgets.keyword_popup import KeywordPopup
+from app.widgets.selected_text_edit import SelectedTextEdit, add_line_break_replacement_action
 
 
-class InlineFreeTextEdit(QPlainTextEdit):
+class InlineFreeTextEdit(SelectedTextEdit):
     accepted = Signal(str)
     canceled = Signal()
     heightChanged = Signal(int)
@@ -150,11 +151,20 @@ class InlineFreeTextEdit(QPlainTextEdit):
         return line_count
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        if self.show_keyword_popup(event.globalPos()):
+        if not self.textCursor().hasSelection() and self.show_keyword_popup(event.globalPos()):
             event.accept()
             return
 
-        super().contextMenuEvent(event)
+        menu = self.createStandardContextMenu()
+        add_line_break_replacement_action(menu, self)
+        if self.keyword_groups:
+            keyword_action = menu.addAction("Keywords...")
+            keyword_action.triggered.connect(lambda checked=False: self.show_keyword_popup(event.globalPos()))
+        try:
+            menu.exec(event.globalPos())
+        finally:
+            menu.deleteLater()
+        event.accept()
 
     def show_keyword_popup(self, global_pos) -> bool:
         if not self.keyword_groups:
@@ -277,6 +287,7 @@ class InlineFreeTextGraphicsEdit(QGraphicsTextItem):
         paste_action.setEnabled(bool(clipboard_text))
         select_all_action = menu.addAction("Select All")
         select_all_action.setEnabled(bool(self.toPlainText()))
+        add_line_break_replacement_action(menu, self)
 
         selected_action = menu.exec(global_pos)
         if selected_action == keyword_action:

@@ -607,7 +607,8 @@ class PdfAnnotationWriter:
         self.touch_mod_date(annot)
 
     def update_stroked_annotation(
-        self, page: fitz.Page, model: AnnotationModel, color: tuple[float, float, float], width: int
+        self, page: fitz.Page, model: AnnotationModel, color: tuple[float, float, float], width: float,
+        opacity: float | None = None,
     ) -> None:
         annot = self.find_page_annotation_by_xref(page, model.xref)
         if annot is None:
@@ -615,5 +616,8 @@ class PdfAnnotationWriter:
 
         annot.set_colors(stroke=color)
         annot.set_border(width=width)
-        annot.update()
+        if opacity is None:
+            annot.update()
+        else:
+            annot.update(opacity=max(0.0, min(1.0, opacity)))
         self.touch_mod_date(annot)

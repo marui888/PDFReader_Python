@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from app.anchors import is_anchor_text, references_in_text
 from app.models.annotation_model import ANNOTATION_COLORS, QUICK_HIGHLIGHT_COLORS, AnnotationModel
+from app.widgets.selected_text_edit import SelectedTextEdit
 
 
 class AnnotationPropertiesWidget(QWidget):
@@ -26,7 +27,7 @@ class AnnotationPropertiesWidget(QWidget):
         on_highlight_change: Callable[[tuple[float, float, float], float], None],
         on_highlight_default: Callable[[tuple[float, float, float], float], None],
         on_freetext_change: Callable[[str, int, tuple[float, float, float]], None],
-        on_stroked_change: Callable[[tuple[float, float, float], int], None],
+        on_stroked_change: Callable[[tuple[float, float, float], float, float], None],
         on_reference_go: Callable[[str], None] | None = None,
         on_serial_add: Callable[[], None] | None = None,
         on_serial_remove: Callable[[], None] | None = None,
@@ -64,7 +65,9 @@ class AnnotationPropertiesWidget(QWidget):
         highlight_text: str = "",
         highlight_text_message: str = "",
         model_key=None,
+        enable_anchoring: bool = False,
     ) -> None:
+        self.enable_anchoring = enable_anchoring
         draft = self.text_editor.toPlainText() if self.model_key == model_key and self.has_pending_text() else None
         self.model_key = model_key
         self.text_editor = None
@@ -202,6 +205,7 @@ class AnnotationPropertiesWidget(QWidget):
         opacity_spin = QSpinBox()
         self.constrain_field_width(opacity_spin)
         opacity_spin.setRange(5, 100)
+        opacity_spin.setKeyboardTracking(False)
         opacity_spin.setSuffix("%")
         opacity_spin.setValue(round((model.opacity if model.opacity is not None else default_highlight_opacity) * 100))
         default_check = QCheckBox("Use these values as Highlight default")
@@ -276,7 +280,7 @@ class AnnotationPropertiesWidget(QWidget):
         freetext_font_size_max: int,
         default_freetext_font_size: int,
     ) -> None:
-        text_edit = QPlainTextEdit()
+        text_edit = SelectedTextEdit()
         text_edit.setMinimumWidth(40)
         text_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         text_edit.setPlainText(model.text)
@@ -299,8 +303,9 @@ class AnnotationPropertiesWidget(QWidget):
         form.addRow("", self.apply_text_button)
         form.addRow("Font size", font_size_spin)
         form.addRow("Color", color_combo)
-        self.add_freetext_serial_controls(form, model.text)
-        self.add_freetext_references(form, model.text)
+        if self.enable_anchoring:
+            self.add_freetext_serial_controls(form, model.text)
+            self.add_freetext_references(form, model.text)
 
         def apply() -> None:
             if self.updating:
@@ -356,14 +361,33 @@ class AnnotationPropertiesWidget(QWidget):
         label = "Border width" if model.app_type == "square" else "Line width"
         form.addRow("Stroke color", color_combo)
         form.addRow(label, width_spin)
+        opacity_spin = QSpinBox()
+        self.constrain_field_width(opacity_spin)
+        opacity_spin.setRange(5, 100)
+        opacity_spin.setKeyboardTracking(False)
+        opacity_spin.setSuffix("%")
+        opacity = model.opacity if model.opacity is not None and model.opacity >= 0 else 1.0
+        opacity_spin.setValue(round(opacity * 100))
+        form.addRow("Opacity", opacity_spin)
+        current_color = [model.color or ANNOTATION_COLORS["Red"]]
+        current_width = [model.border_width if model.border_width is not None else 1.0]
 
         def apply() -> None:
             if self.updating:
                 return
-            self.on_stroked_change(ANNOTATION_COLORS[color_combo.currentText()], width_spin.value())
+            self.on_stroked_change(current_color[0], current_width[0], opacity_spin.value() / 100)
 
-        color_combo.currentTextChanged.connect(lambda _text: apply())
-        width_spin.valueChanged.connect(lambda _value: apply())
+        def color_changed(text):
+            current_color[0] = ANNOTATION_COLORS[text]
+            apply()
+
+        def width_changed(value):
+            current_width[0] = value
+            apply()
+
+        color_combo.currentTextChanged.connect(color_changed)
+        width_spin.valueChanged.connect(width_changed)
+        opacity_spin.valueChanged.connect(lambda _value: apply())
 
     def create_color_combo(self, color: tuple | None, fallback_name: str) -> QComboBox:
         combo = QComboBox()

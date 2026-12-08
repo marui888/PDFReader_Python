@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from app.services.all_annotations_data import effective_opacity, opacity_key, record_key, summary
 from app.services.ui_contrast import annotation_table_contrast_stylesheet
+from app.widgets.annotation_result_tables import AnnotationResultsTable
 
 
 COLUMNS = (("Page", "page_index"), ("Type", "type"), ("Color", "color"),
@@ -241,7 +242,7 @@ class AllAnnotationsWidget(QWidget):
         self.model = AnnotationRecordsModel(self)
         self.proxy = AnnotationFilter(self)
         self.proxy.setSourceModel(self.model)
-        self.table = QTableView()
+        self.table = AnnotationResultsTable()
         self.table.setModel(self.proxy)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -285,6 +286,7 @@ class AllAnnotationsWidget(QWidget):
         for edit in (self.since, self.until):
             edit.dateChanged.connect(self.apply_filters)
         self.table.selectionModel().selectionChanged.connect(self.selection_changed)
+        self.table.clicked.connect(self.selection_changed)
         self.apply_ui_contrast(35)
         self.set_busy(False)
         self.apply_filters()
@@ -377,7 +379,7 @@ class AllAnnotationsWidget(QWidget):
 
     def selection_changed(self, *args):
         self.update_info()
-        if not self.restoring:
+        if not self.restoring and not self.table.mouse_selecting:
             record = self.current_record()
             if record is not None:
                 self.selected_key = record_key(record)

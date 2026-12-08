@@ -78,6 +78,51 @@ def check_relocation(source: Path, target: Path) -> None:
         raise FileExistsError(f"目的地已存在同名文件，不会覆盖：{target}")
 
 
+def find_markdown_companion(source: Path) -> Path | None:
+    """Find only a same-directory, same-stem Markdown file."""
+    matches = [path for path in source.parent.iterdir()
+               if path.suffix.casefold() == ".md"
+               and path.stem.casefold() == source.stem.casefold() and path.is_file()]
+    if len(matches) > 1:
+        raise ValueError("存在多个同名 MD 文件，无法确定联动改名的文件。")
+    return matches[0] if matches else None
+
+
+def check_markdown_relocation(source: Path, target: Path, markdown: Path | None) -> Path | None:
+    if markdown is None:
+        return None
+    if (source.parent.resolve() != target.parent.resolve()
+            or markdown.parent.resolve() != source.parent.resolve()
+            or markdown.stem.casefold() != source.stem.casefold()
+            or markdown.suffix.casefold() != ".md"):
+        raise ValueError("MD 联动改名仅支持同目录下与 PDF 同名的 .md 文件。")
+    if not markdown.is_file():
+        raise FileNotFoundError(f"MD 文件不存在：{markdown}")
+    destination = target.with_suffix(markdown.suffix)
+    if os.path.lexists(destination):
+        raise FileExistsError(f"目的地已存在同名文件，不会覆盖：{destination}")
+    return destination
+
+
+def rename_pdf_with_markdown(source: Path, target: Path, markdown: Path | None, progress) -> Path:
+    """Rename the companion first; undo it if the PDF operation fails."""
+    check_relocation(source, target)
+    destination = check_markdown_relocation(source, target, markdown)
+    if destination is None:
+        return relocate_pdf(source, target, progress)
+    os.rename(markdown, destination)
+    try:
+        return relocate_pdf(source, target, progress)
+    except Exception as exc:
+        try:
+            if os.path.lexists(markdown):
+                raise FileExistsError(f"原路径已被占用：{markdown}")
+            os.rename(destination, markdown)
+        except OSError as rollback:
+            raise RuntimeError(f"{exc}\nMD 改名回滚失败：{rollback}\nMD 当前路径：{destination}") from exc
+        raise
+
+
 def relocate_pdf(source: Path, target: Path, progress) -> Path:
     """Copy exclusively, verify both files, then remove the closed source PDF."""
     check_relocation(source, target)

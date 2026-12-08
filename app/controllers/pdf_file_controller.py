@@ -9,7 +9,10 @@ import pymupdf as fitz
 from PySide6.QtCore import QEventLoop, QObject, Qt, Slot
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox
 
-from app.services.pdf_file_operations import check_relocation, read_move_paths, relocate_pdf
+from app.services.pdf_file_operations import (
+    check_markdown_relocation, check_relocation, read_move_paths, relocate_pdf,
+    rename_pdf_with_markdown,
+)
 from app.widgets.pdf_file_dialogs import FileOperationProgressDialog, MovePdfDialog, RenamePdfDialog
 
 
@@ -28,7 +31,29 @@ class PdfFileController(QObject):
         path = Path(item.data(Qt.ItemDataRole.UserRole))
         menu = QMenu(self.window)
         self.add_file_actions(menu, path)
+        menu.addSeparator()
+        remove_action = menu.addAction("Remove from list")
+        remove_action.triggered.connect(lambda checked=False: self.remove_file_from_list(listing, path))
         menu.exec(listing.viewport().mapToGlobal(pos))
+
+    def remove_file_from_list(self, listing, path):
+        window = self.window
+        widget = window.navigation_widget.files_widget
+        key = window.reading_workspace.path_key(path)
+        if listing is widget.recent_files:
+            window.recent_files = [
+                record for record in window.recent_files
+                if window.reading_workspace.path_key(record["path"]) != key
+            ]
+            window.save_app_settings()
+            window.refresh_recent_files_menu()
+        elif listing is widget.current_files:
+            # Only edit the visible list. A later directory reload scans the
+            # disk again; no session or on-disk file is changed here.
+            for row in range(listing.count() - 1, -1, -1):
+                if window.reading_workspace.path_key(listing.item(row).data(Qt.ItemDataRole.UserRole)) == key:
+                    listing.takeItem(row)
+            widget.count_label.setText(f"{listing.count()} 个 PDF 文件（不包含子目录）")
 
     def add_file_actions(self, menu, path):
         path = Path(path)
@@ -49,7 +74,7 @@ class PdfFileController(QObject):
         listing.setCurrentItem(item)
         path = Path(item.data(Qt.ItemDataRole.UserRole))
         menu = QMenu(self.window)
-        for name in ("Copy Foldername", "Open", "Remove"):
+        for name in ("Copy Foldername", "Open", "Remove from list"):
             action = menu.addAction(name)
             action.triggered.connect(
                 lambda checked=False, operation=name, target=path: self.run_directory_action(operation, target)
@@ -67,7 +92,7 @@ class PdfFileController(QObject):
                 subprocess.Popen(["explorer.exe", str(path.resolve())])
             except OSError as exc:
                 QMessageBox.warning(self.window, "Open Folder", str(exc))
-        elif operation == "Remove":
+        elif operation == "Remove from list":
             window = self.window
             key = window.reading_workspace.path_key(path)
             window.recent_directories = [
@@ -102,21 +127,30 @@ class PdfFileController(QObject):
                 or window.bulk_annotation_controller.dialog is not None)
 
     def choose_rename(self, path):
-        dialog = RenamePdfDialog(path, self.window)
+        try:
+            dialog = RenamePdfDialog(path, self.window)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self.window, "Rename", str(exc))
+            return
         while dialog.exec() == QDialog.DialogCode.Accepted:
             target = path.with_name(dialog.name.text())
             if target == path:
                 return
             try:
                 check_relocation(path, target)
+                markdown = dialog.markdown_path if dialog.md_file.isChecked() else None
+                markdown_target = check_markdown_relocation(path, target, markdown)
             except Exception as exc:
                 QMessageBox.warning(dialog, "Rename", str(exc))
                 continue
-            answer = QMessageBox.question(dialog, "Confirm Rename", f"原文件名：\n{path.name}\n\n新文件名：\n{target.name}",
+            message = f"原文件名：\n{path.name}\n\n新文件名：\n{target.name}"
+            if markdown_target is not None:
+                message += f"\n\nMD File：\n{markdown.name}\n→ {markdown_target.name}"
+            answer = QMessageBox.question(dialog, "Confirm Rename", message,
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                           QMessageBox.StandardButton.Yes)
             if answer == QMessageBox.StandardButton.Yes:
-                self.change_path(path, target, "Rename")
+                self.change_path(path, target, "Rename", markdown=markdown)
                 return
 
     def choose_move(self, path):
@@ -172,11 +206,14 @@ class PdfFileController(QObject):
                 errors.append(f"无法恢复阅读 TAB：{exc}")
         return errors
 
-    def change_path(self, source, target, operation):
+    def change_path(self, source, target, operation, markdown=None):
         window = self.window
         if self.operations_blocked():
             return
         source, target = source.resolve(), target.resolve()
+        source_font_size = next((record.get("freetext_font_size") for record in window.recent_files
+                                 if window.reading_workspace.path_key(record["path"])
+                                 == window.reading_workspace.path_key(source)), None)
         all_annotations = window.all_annotations_controller
         if all_annotations.job_owner is not None and all_annotations.job_owner.path.resolve() == source:
             all_annotations.before_save(all_annotations.job_owner)
@@ -188,6 +225,7 @@ class PdfFileController(QObject):
             syntax.before_save(syntax.job_owner)
         try:
             check_relocation(source, target)
+            markdown_target = check_markdown_relocation(source, target, markdown)
         except Exception as exc:
             QMessageBox.warning(window, operation, str(exc))
             return
@@ -257,7 +295,10 @@ class PdfFileController(QObject):
                     workspace.pending_documents.pop(id(document), None)
                 gc.collect()
                 progress("正在处理文件")
-                relocate_pdf(source, target, progress)
+                if operation == "Rename":
+                    rename_pdf_with_markdown(source, target, markdown, progress)
+                else:
+                    relocate_pdf(source, target, progress)
                 succeeded = True
                 progress("文件操作完成，正在恢复阅读窗口")
         except Exception as exc:
@@ -273,9 +314,17 @@ class PdfFileController(QObject):
                 workspace.sync.set_enabled(sync_enabled)
                 if succeeded:
                     controller = workspace.active.document_controller
+                    # Move the whole recent record, including its document font default.
+                    for record in window.recent_files:
+                        if workspace.path_key(record["path"]) == workspace.path_key(source):
+                            record["path"] = str(target)
                     window.recent_files = [record for record in window.recent_files
                                            if workspace.path_key(record["path"]) != workspace.path_key(source)]
                     controller.update_recent_file(target, next((s.page_index for _, _, s in snapshots), recent_page))
+                    if source_font_size is not None:
+                        index = controller.recent_file_index(target)
+                        window.recent_files[index]["freetext_font_size"] = source_font_size
+                        window.save_app_settings()
                     widget = window.navigation_widget.files_widget if window.navigation_widget is not None else None
                     if widget is not None and widget.current_directory is not None:
                         widget.load_directory(widget.current_directory)
@@ -292,6 +341,8 @@ class PdfFileController(QObject):
             QMessageBox.warning(window, operation, "\n".join(([error] if error else []) + restore_errors))
         if succeeded:
             window.log_debug(f"{operation} completed: source={source} -> target={target}")
+            if markdown_target is not None:
+                window.log_debug(f"MD rename completed: source={markdown} -> target={markdown_target}")
             window.statusBar().showMessage(
                 f"{operation} 已完成：{target}。如已建立索引，请在 Index Management 调整来源并更新索引。", 10000
             )

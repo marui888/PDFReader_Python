@@ -25,6 +25,371 @@ SQLite: 注释索引、位置标记、属性标记查询
 (Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& c:\PDFReader_Python\.venv\Scripts\Activate.ps1)
 
 =======================================================
+//mr:: 2026_12_08 10_09_19
+
+刚才我们讨论了“组”关系的：数据存储结构和依靠现有PDF标准的物理实现。
+现在我们谈谈，用户工作流和界面交互设计。
+
+Groups：
+实现一个与Full Text Search，Annotations窗体同级的窗体Groups，用于
+组的管理：组的创建，查询组信息，显示组信息，导出组内容，修改组关系，删除组关系 等等。
+在VIEW添加一个菜单项 Groups，用于打开这个窗体。
+
+窗口中，先创建3个TAB页：Page，Doc，Text
+现在Test中，实现下面的交互：
+
+先考虑 组中的内容（组或注释实例）都是在同一页；数据存在文档级的PieceInfo，不是页面级的。
+
+1. 可以同时选中多个注释实例，例如：同时选中一个freetext和一个高亮，创建一个组。
+2. 组 是否需要取名字？ 是否可以创建“空组”，不应该有空组。
+3. 组 是一个树状结构，那么在窗体中先要就一个树结构编辑器（确切的说，可以是一个棵树也可以是很多棵树：森林）（和目录编辑器差不多，可以选中一个
+节点，上下左右移动，右键菜单实现），树的第一层是组，树的叶子节点一定是注释实例。
+4. 约定：由FreeText开始创建一个组，作为组的根成员。删除根成员等价于删除组。
+5. 可以向组中添加其它注释。
+6. 鼠标左键双击一个组，就等价于鼠标左键双击组的根成员，所以跳转的这个FreeText注释（高亮框，闪烁提示，和以前在Annotaions中查询结果中，点击注释时，一样的显示效果）
+太组成员，也可以双击跳转。
+7. 树结构编辑器 右键菜单中需要有 跳转到和删除 菜单项。删除，需要确认对话框。
+
+现在还是方案验证阶段。所有为了简化和测试：
+1. 在Page页实现：只支持 创建 一个freetext和一个高亮被同时选中，右键菜单创建组的功能。
+2. 在Page页实现：只支持，在同一页中 的 FreeText和高亮，创建组的能力，先不跨页。
+3. 在Doc页，可以查询和显示本文档所有组，可以跳转。
+4. 当然第一步，要先支持按下CTRL部分，鼠标左键单击可以 同时选中多个注释的功能。
+这是，在状态栏显示提示：Grouping is ON。
+
+
+提出你的解决方法和实施步骤。
+
+
+
+
+
+
+
+
+//mr:: 2026_12_08 06_13_09
+
+按PDF标准：
+一个PDF文件有一个catalog，包含有PieceInfo区域
+一个PDF页面有一个PieceInfo区域
+对这个高度规则再优化吗？
+
+//mr:: 2026_12_08 05_31_24
+
+按你的方案所提到的：
+按PDF标准，一个PDF页面有PieceInfo，
+在PDF 文档 Catalog中也有PieceInfo。
+
+你说 “按此前推荐，实际保存为 PDF 字典、数组和对象引用，
+不一定把那段 JSON 原文直接写进去”
+
+组，组关系 是怎么保存为 PDF 字典，数据，和对象引用的？
+
+
+
+//mr:: 2026_12_08 05_08_00
+
+你举例中显示的JSON格式数据，就是保存到 “页面 → PieceInfo → 本应用数据项 → Private” 中，
+对吧。
+
+倘若有一天，一个组需要跨页，怎么办？
+
+我们这样的任务，相对于在生成一个注释汇总整理的工作。
+
+我在想：在PDF中还有一些其它device(手段）可以使用，例如：标签。
+当然，单用标签也不行，它只是记录了一个页面的位置，可以跳转而已；标签主要是UI交互对象，
+简单数据信息，不太适合表示数据关系。
+换句话说，能否依托PDF标准所提供的各种device，实现一个”自定义的标签系统“（目的是：生成，管理我们前面的 组 ）
+
+当然，先要解决 组 是否可以跨页？
+
+
+提出你的解决方法和实施步骤。
+
+
+
+//mr:: 2026_12_08 05_00_42
+
+现在页面中有 A,B,C三个FreeText，d,e,f三个高亮注释，
+可组成不同的组关系，关系可以保存的 PieceInfo中，
+
+你能不能具体举例说明
+
+//mr:: 2026_12_08 01_42_43
+
+以前我们做的工作主要是 对4种注释类型的增删改查。
+现在，我们开始讨论新的需求，
+为注释与注释之间添加关系：
+例如：
+以下都是限定在一个PDF页内，不
+1. FreeText注释，需要与 高亮注释 组成一个“组”（Grouping）；
+2. FreeText注释，需要与 句型句型注释 组成一个“组”；
+3. 多个FreeText组成一个组；
+4. 多个高亮注释组成一个组；
+5. 甚至，一个FreeText与 多个 高亮注释，组成一个组。
+6. 甚至，一个FreeText与某个组，组成一个组。（组内部可以包含组）
+7. 甚至，一个组和另外一个组，组成一个组。（组内部可以包含组）
+
+我现在使用的是，符合PDF标准的4种注释（其中3种的content属性是空白，还没有使用起来）
+
+需要实现第1到第7的需求，如果表达这些“添加的关系”，需要通过PDF标准范围内实现
+并保存在PDF文件中，不希望产生除PDF文件外的其它数据文件
+（或者以后太复杂了，需要为PDF文件产生一个对应的数据文件）。
+
+提出你的解决方法和实施步骤。（现在不涉及工作流和UI布局，只是考虑数据表示层面的问题）
+
+
+
+//mr:: 2026_12_07 13_58_20
+
+以前我们讨论过，对当前的4中注释类型：句型，箭头，FreeText，高亮。
+处理freetext，其它三种，已经PDF标准，还可以附加 一个 content 属性，
+是吗？
+
+//mr:: 2026_12_07 05_54_12
+
+不用使用 “鼠标中键触发”，改成：
+
+点击F1，触发。 
+
+甚至，不用改APP，我在setting中，将第一段的触发快捷键改成F1，就可以了。
+
+//mr:: 2026_12_07 05_30_25
+
+当前 分段快捷键（只有一组：用于与快速输入FreeText注释），
+第一段：由快捷键 触发并进入一个快速输入状态，并在右下方出现提示对话框。
+第二段：由单键 触发的第二段功能。
+
+触发 第一段 的时候，要按 Ctrl+B（默认设置），然后再用右手，去按下第二段的单键 ，1，2，3， ........
+这个操作流，左上的移动距离比较长，有点繁琐，希望再简单一些。
+
+改进建议：
+第一段功能添加其它的“触发方式“，例如：单键鼠标中键。
+
+
+//mr:: 2026_11_30 04_36_00
+具体原因不知道，
+我还觉得 工具栏的字符 上下的空白空间 要多余 顶层菜单的上下空白空间
+
+//mr:: 2026_11_30 04_20_28
+
+现在，相比较而言，工具栏的字符 上下的空白空间，比TAB的title和顶层菜单的上下空白空间，要多一些，
+是这样的吗？
+
+//mr:: 2026_11_30 04_05_25
+
+把 Navigation,Annotations,Full Text Search，
+ 内部 的 TAB控件（包括内部包含的TAB控件），还有PDF渲染主TAB控件，
+
+的 Title部分的 字体大小 和 上下空白空间，也做类似的调整（减小 纵向 所占据的空间）
+
+//mr:: 2026_11_29 21_35_51
+
+全文 按语法结构 搜索，下面这个段落，无法判断出“pages indicated“是一个”拖后单身狗结构“，请检查一下”算法“。
+
+Tree diagrams for the expressions listed in [1–40] below are given on the pages indicated. 
+The conventions used in the diagrams are explained in the commentaries on [1] (the major concepts), 
+[3] (for the ‘gap’ notation), and [8] (for the abbreviatory triangle).
+
+//mr:: 2026_11_29 05_49_24
+在下面的地方：
+1. 注释查询
+Annotations的，FreeText页，All Annotations的，
+2. PDF文本查询
+
+Full Text Search的 Text页，Syntax页，
+
+在这两个地方：
+如果有查询结果时，然后文件发生了修改并保存，是不是原有的查询记录，自动被抹去。
+
+修改：
+不要自动抹去查询结果，而是显示提示信息 是否需要重新查询。
+如果用户选择“不用重新查询”，在“TAB”页，用红字提示：文件已经修改。
+如果继续修改并保存了PDF文件，不用在显示提示信息，保持“红字提示”就可以了。
+
+//mr:: 2026_11_28 23_04_43
+
+生成 箭头 注释时，通过鼠标拖动实现。
+1. 需要添加 交互： 当用鼠标拖动来生成 箭头注释 时（已经开始了拖动过程，但没有完成拖动），点击一下Ctrl键
+则箭头指向交换，点击多次，交互多次。
+2. 如果选择的注释是 箭头，那么点击一次Ctrl，就交互一次箭头的方向（反向）。
+
+添加一个功能：
+
+选中的注释是 箭头 时：右键菜单添加一个菜单项 反向翻转 （表示箭头逆向）
+
+
+
+//mr:: 2026_11_28 16_44_34
+
+全文查找中的 按句法结构查找，需要添加两种新句法结构：
+
+1.  as...as  把这种情况包含了 as much... as, 前面可以加not。
+2.  not so...as 这种情况包含了 not so much... as (下面的例句主要是这一类型）
+或其它表示否定的结果。
+
+
+这两个结构中，都比较灵活。要求这个结果是在同一个句子中。
+
+下面是例句：
+
+Nisseen had not so much as glanced back in my direction.
+
+Galaxies are as immense as atoms are small.
+
+The reason for this is not so much that he has at his command only a fairly limited vocabulary, but that he is suddenly thrust into the world of ideas.
+
+Just as the Japanese forced the issue against the Russian in 1904 by attacking Port Arthur without a declaration of war, so now on December 7, 1941, they struck at Pearl Harbor.
+
+All these machines soon were produced far more thread than could be handled by the weaver.
+
+Within a few years the railroad dominated long-distance traffic, for it could move passengers and freight faster and more cheaply than was possible by road and canal.
+
+The industrial revolution had as profound an impact on women as did the agricultural revolution several millennia earlier.The industrial revolution had as profound an impact on women as did the agricultural revolution several millennia earlier.
+
+The atmosphere is as much a part of the earth as are its soils and the water of its lakes, rivers and oceans.
+
+The ideal listener stays both inside and outside the music as the moment it is played and enjoys it almost as much as the composer does at the moment he composes.
+
+Our society spends more than 50 times as much treating people sick as we invest in finding cures so people don't get sick in the first place.
+
+The Open Door was a program not so much of leaving China to the Chinese as of assuring that all outsiders should find it literally "open".
+
+They left without so much as saying goodbye.
+
+He had received not so much as a thank-you from Tiffany.
+
+The things will never be the same again.
+
+He never so much as smiled.
+
+He did not smile even once.
+
+I do everything for him, and he has never so much as made me a cup of coffee.
+
+He passed a hundred yards away and never so much as changed course to take a closer look.
+
+It was not so much the many blows he received as the lack of fighting spirit that led to his losing the game.
+
+It was not so much that I dislike her as that I just wasn't interested in the whole business.
+
+Small as it is , the ant is as much a creature as are all other animals on the earth.
+
+提出你的解决方法和实施步骤。
+
+//mr:: 2026_11_27 16_33_19
+
+不同的PDF文档，在生成FreeText注释时，需要的默认字体大小不同。
+
+1. 选中一个freetext时，在其右键菜单中添加一个 set fontsize as default, 但这是用于设置默认字体大小用于所在文档，
+与其它文档无关。
+2. 这个默认值是与文件关联的，需要APP保存最打开的20个文件的，默认freetext字体大小。没有设置过字体大小的文档就使用系统默认值。
+
+
+=======================================================
+//mr:: 2026_11_26 17_59_25
+
+现在： 
+1. 用 alt+shift+f 快捷键，会触发 alt+f 的功能。不应该这样。
+2. 如果当前激活注释类型是 矩形或箭头，然后用快捷键或鼠标点击工具栏，
+触发了“高亮颜色选择”：
+2.1 如果有选中的注释实例是 高亮，则修改高亮的颜色，并且不推出 当前注释类型。
+2.2 如果有选中的注释实例是 矩形或箭头，这修改边框或线条颜色，并且不推出 当前注释类型。
+2.3 如果选择的是FreeText实例，暂时不修改任何颜色。
+2.4 如果没有任何注释实例被选中，则切换为 高亮注释类型，以及对应的颜色。
+
+
+
+
+
+//mr:: 2026_11_25 23_40_43
+
+如果我记得没错 现在的APP 在三处的右键菜单中，有rename功能，这个功能需要扩展：
+支持MD格式文件的改名，即：如果在同一目录下，发现有文件名（不包含扩展名）相同的MD格式文件，
+那么，则一起修改文件名。改名对话框中，添加一个 MD File 的checkbox，默认值是勾选。
+在打开的 改名对话框 中，如果有同名的MD格式文件，对话框显示一个信息区，表示“存在同名的MD格式”，以提示用户。
+
+//mr:: 2026_11_25 18_52_34
+刚才我在清洗键盘是， 用毛刷子清理，弹出了一些windows设置或触发了一些按键设置，不知道影响到了什么。
+我重启电脑，问题消失了。
+
+//mr:: 2026_11_25 18_39_55
+
+我刚才清理键盘，各自按键都有按到。
+现在APP分段快捷键 CTRL+B 触发后，在第二段 按 1,2,3,....8 等键。
+可以进入新的FreeText的编辑状态，但是没有内容被输入到freetext。
+
+//mr:: 2026_11_25 16_59_12
+在Prop里手动输入 Opacity的值，输入 3，0就是30，没问题。
+但一旦输入 5，0； 6，0； 7，0；8，0；9，0 这样的值，第二个输入 0， 好像不能被“输入控件”接收。
+
+//mr:: 2026_11_25 16_35_02
+
+高亮颜色 以前的6种，现在共有8种，把新加的两种颜色排在现有6中颜色的后面。：按在工具栏的显示顺序依次为1，2，3....,8
+修改默认的快捷键：Alt+Shift+A，s，d,f, q,w,e,r
+
+//mr:: 2026_11_25 16_21_15
+
+高亮注释，的颜色，想增加两种：橙色，灰色
+
+//mr:: 2026_11_16 14_24_34
+
+选择的FreeText注释，并进入内容编辑状态 或 在Props页中，编辑 Text内容时，
+如果选择中 有内容选中，可以右键菜单，在这个右键菜单中，添加一个菜单项，对应功能：
+将选中内容的文本中的回车，换行 或 回车换行 替换为空格。
+
+//mr:: 2026_11_15 17_58_27
+
+在 setting中，添加一个选项：enable anchoring，如果没有勾选，就不要启动
+锚点功能，当然也就不会扫描锚点了。 先用这个方法，暂时减少开销
+
+
+//mr:: 2026_11_15 17_31_19
+先解决如下问题：
+
+A文件：F:\books English\Steve Jobs (2011, Simon & Schuster) Walter Isaacson 转化版 _JOM.pdf
+B文件：C:\PDFReader_Python\pdfdoc\Bill Gates - Source Code_ My Beginnings-Penguin (2025) _JOM.pdf
+
+0. A文件，我用 Edit annotation功能，修改了几千条高亮注释的透明度值，统一修改为30%。
+1. A文件，修改了一点点注释（移动了一个FreeText注释的位置），然后保存，保存过程差不多要7-10秒。
+2. A文件，用FoxitReader打开，同样的修改，然后保存，保存过程不到1秒钟。
+3。B文件，用我们的APP，同样的修改，然后保存，保存过程差不多2-4秒钟。
+
+
+
+//mr:: 2026_11_15 17_09_11
+
+1. 最近目录 列表 右键菜单 “Remove” 名称 改为 “Romve from list”，以免误解。
+2. 最近文件 列表 右键菜单 也添加一个  “Romve from list” 菜单项，功能类似。
+3. 加载的目录下的所有 PDF文件 列表 右键菜单 也添加一个  “Romve from list” 菜单项，功能类似。
+
+//mr:: 2026_11_15 10_50_08
+
+当前项目 可以通过 执行 package_exe.ps1 来打包。 
+前面添加了spaCy库，及其相关的功能。 是否需要修改打包脚本？
+
+//mr:: 2026_11_13 12_18_51
+1.
+
+Text Search and Analysis 页，结果列表，某一个item被点击时，除了跳转，还有  闪烁效果。
+在Annotations 页中， 有3个子TAB页，也有数据列表（注释列表），单击某个item时，也添加类似的 闪烁效果，
+重复点击，重复闪烁。
+
+2.
+
+Text Search and Analysis 页 的 title，简化为 “Text Search”
+
+
+//mr:: 2026_11_12 23_35_20
+
+为打开和关闭 功能：Sync Vertical Scrolling 。添加一个快捷键，
+快捷键设置添加在setting中。
+
+
+//mr:: 2026_11_11 22_34_46
+
+Text TAB页的 结果列表，中的被选中的item，如果被再次“选中” ，闪烁效果需要再次被触发。
+
 //mr:: 2026_11_11 22_26_29
 
 把 Annotations窗口中的 Text Search 这个 TAB页，移动到 Text Search and Analysis窗口中
@@ -80,7 +445,7 @@ the road not taken
 the movies already made.
 books not referred to
 这3中情况，是OK的。
-
+                                                     
 
 
 

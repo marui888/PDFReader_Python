@@ -6,7 +6,9 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QVBoxLayout,
 )
 
-from app.services.pdf_file_operations import rename_suffixes, set_rename_suffix, validate_pdf_filename
+from app.services.pdf_file_operations import (
+    find_markdown_companion, rename_suffixes, set_rename_suffix, validate_pdf_filename,
+)
 
 
 class FileOperationProgressDialog(QDialog):
@@ -50,8 +52,19 @@ class RenamePdfDialog(QDialog):
         self.jom = QCheckBox("_JOM")
         row.addWidget(self.jid)
         row.addWidget(self.jom)
+        self.markdown_path = find_markdown_companion(source)
+        self.md_file = QCheckBox("MD File")
+        self.md_file.setChecked(True)
+        self.md_file.setEnabled(self.markdown_path is not None)
+        row.addWidget(self.md_file)
         row.addStretch()
         layout.addLayout(row)
+        if self.markdown_path is not None:
+            self.md_info = QLabel(f"存在同名的 MD 文件：\n{self.markdown_path}")
+            self.md_info.setTextFormat(Qt.TextFormat.PlainText)
+            self.md_info.setWordWrap(True)
+            self.md_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            layout.addWidget(self.md_info)
         self.name.textChanged.connect(self.sync_suffixes)
         self.jid.toggled.connect(lambda checked: self.name.setText(set_rename_suffix(self.name.text(), "jid", checked)))
         self.jom.toggled.connect(lambda checked: self.name.setText(set_rename_suffix(self.name.text(), "jom", checked)))

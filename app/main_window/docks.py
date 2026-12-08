@@ -57,6 +57,7 @@ def show_current_page_annotations(window) -> None:
 
         window.annotations_table = AnnotationListWidget(window.rect_text, window.annotation_note)
         window.annotations_table.itemSelectionChanged.connect(window.on_annotations_table_selection_changed)
+        window.annotations_table.itemClicked.connect(lambda _item: window.on_annotations_table_selection_changed())
         window.quick_audit_text = QPlainTextEdit()
         window.quick_audit_text.setReadOnly(True)
         window.quick_audit_text.setMinimumHeight(80)
@@ -114,7 +115,7 @@ def show_current_page_annotations(window) -> None:
 
 def show_text_analysis(window) -> None:
     if window.text_analysis_dock is None:
-        dock = window.text_analysis_dock = QDockWidget("Text Search and Analysis", window)
+        dock = window.text_analysis_dock = QDockWidget("Full Text Search", window)
         dock.setObjectName("text_search_and_analysis_dock")
         dock.setMinimumWidth(40)
         dock.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
@@ -131,7 +132,7 @@ def show_text_analysis(window) -> None:
         window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
         if window.annotations_dock is not None and not window.annotations_dock.isFloating():
             window.tabifyDockWidget(window.annotations_dock, dock)
-        panel.apply_ui_contrast(window.ui_contrast)
+        window.apply_ui_contrast()
     window.show_dock(window.text_analysis_dock)
 
 
@@ -166,10 +167,11 @@ def refresh_properties_panel(window) -> None:
         default_highlight_opacity=window.default_highlight_opacity,
         freetext_font_size_min=window.freetext_font_size_min,
         freetext_font_size_max=window.freetext_font_size_max,
-        default_freetext_font_size=window.default_freetext_font_size,
+        default_freetext_font_size=window.document_freetext_font_size,
         highlight_text=highlight_text,
         highlight_text_message=highlight_text_message,
         model_key=model_key,
+        enable_anchoring=window.enable_anchoring,
     )
     window.all_annotations_controller.sync_selection()
 

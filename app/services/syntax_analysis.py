@@ -10,8 +10,10 @@ from app.services.postnominal_participle import (
     RULE_TITLE as POSTNOMINAL_TITLE, find_postnominal_participles,
 )
 
+from app.services.comparison_structures import STRUCTURES as COMPARISON_STRUCTURES, find_comparisons
+
 MODEL_NAME = "en_core_web_sm"
-RULE_VERSION = "5"
+RULE_VERSION = "7"
 STRUCTURES = {
     "would_perfect": "would have + past participle (candidate)",
     "could_perfect": "could have + past participle (candidate)",
@@ -19,6 +21,7 @@ STRUCTURES = {
     "will_perfect": "will have + past participle",
     "progressive": "Progressive",
     POSTNOMINAL_KEY: POSTNOMINAL_TITLE,
+    **COMPARISON_STRUCTURES,
 }
 EXAMPLES = [
     ("Contracted would", "He'd have gone.", ["would_perfect"]),
@@ -39,6 +42,12 @@ EXAMPLES = [
     ("Object plus participle", "She could have her car repaired.", []),
 ]
 EXAMPLES += POSTNOMINAL_EXAMPLES
+EXAMPLES += [
+    ("Equality comparison", "Galaxies are as immense as atoms are small.", ["as_comparison"]),
+    ("Negative equality", "She is not as tall as her sister.", ["as_comparison"]),
+    ("Not even", "He never so much as smiled.", ["negative_so_comparison"]),
+    ("Without even", "They left without so much as saying goodbye.", ["negative_so_comparison"]),
+]
 
 
 def load_model():
@@ -105,6 +114,7 @@ def analyze_doc(doc, *, include_tokens=False):
             clauses.append(dict(subject=subjects, predicate=verb.text, objects=objects,
                                 note="Dependency-based aids; passive subjects are not agents."))
         hits.extend(find_postnominal_participles(sentence, token_record))
+        hits.extend(find_comparisons(sentence, token_record))
         hits.sort(key=lambda hit: (hit["start"], hit["end"]))
         records.append(dict(text=sentence.text, start=sentence.start_char, end=sentence.end_char,
                             labels=list(dict.fromkeys(label for hit in hits for label in hit["labels"])),
@@ -131,4 +141,6 @@ def analyze_text(nlp, text, *, include_tokens=False):
                 hit["modifier"] = text[hit["modifier_start"]:hit["modifier_end"]]
             for token in hit["evidence"]:
                 token["text"] = text[token["start"]:token["end"]]
+            if hit.get("kind") == "comparison":
+                hit["markers"] = " / ".join(t["text"] for t in hit["evidence"])
     return records

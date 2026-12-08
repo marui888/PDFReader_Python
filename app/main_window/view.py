@@ -5,6 +5,24 @@ from PySide6.QtWidgets import QLabel
 from app.services.page_labels import page_label_for_index
 
 
+def refresh_sync_vertical_hint(window) -> None:
+    action = window.sync_vertical_action
+    label = getattr(window, "sync_vertical_hint", None)
+    if label is None:
+        if not action.isEnabled():
+            return
+        label = window.sync_vertical_hint = QLabel("")
+        window.statusBar().addPermanentWidget(label)
+    shortcut = action.shortcut().toString()
+    state = "开启" if action.isChecked() else "关闭"
+    text = f"垂直同步：{state}"
+    if shortcut:
+        text += f" | {shortcut} 切换"
+    label.setText(text)
+    label.setToolTip(action.toolTip())
+    label.setVisible(action.isEnabled())
+
+
 def create_scroll_boundary_label(window) -> None:
     window.scroll_boundary_label = QLabel("")
     window.scroll_boundary_label.setVisible(False)
